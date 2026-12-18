@@ -1,0 +1,184 @@
+"""Canonical relational database schema for the Invoice & Payment Reconciliation app."""
+import sys
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    Text,
+    func,
+)
+from sqlalchemy.schema import CreateIndex, CreateTable
+
+NAMING = {
+    "pk": "pk_%(table_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "ix": "ix_%(column_0_label)s",
+}
+metadata = MetaData(naming_convention=NAMING)
+
+users = Table(
+    "users",
+    metadata,
+    Column("user_id", Integer, primary_key=True, autoincrement=True),
+    Column("username", String(50), nullable=False, unique=True),
+    Column("email", String(255), nullable=False, unique=True),
+    Column("full_name", String(120), nullable=False),
+    Column("password_hash", String(255), nullable=False),
+    Column("role", String(20), nullable=False, server_default="viewer"),
+    Column("is_active", Boolean, nullable=False, server_default="1"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("role IN ('viewer', 'clerk', 'admin')", name="user_role_allowed"),
+)
+
+vendors = Table(
+    "vendors",
+    metadata,
+    Column("vendor_id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(100), nullable=False, unique=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+invoices = Table(
+    "invoices",
+    metadata,
+    Column("invoice_id", String(20), primary_key=True),
+    Column("vendor_id", Integer, ForeignKey("vendors.vendor_id"), nullable=False),
+    Column("amount", Numeric(12, 2, asdecimal=False), nullable=False),
+    Column("due_date", Date, nullable=False),
+    Column("status", String(20), nullable=False, server_default="open"),
+    Column("notes", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("amount >= 0", name="invoice_amount_non_negative"),
+    CheckConstraint("status IN ('open', 'matched', 'exception')", name="invoice_status_allowed"),
+)
+Index("ix_invoices_status_due_date", invoices.c.status, invoices.c.due_date)
+
+# Intentionally has no FK on invoice_ref so orphan or messy bank references are stored and flagged.
+payments = Table(
+    "payments",
+    metadata,
+    Column("payment_id", String(20), primary_key=True),
+    Column("invoice_ref", String(50), nullable=False),
+    Column("payer_name", String(100), nullable=False),
+    Column("amount_paid", Numeric(12, 2, asdecimal=False), nullable=False),
+    Column("paid_on", Date, nullable=False),
+    Column("source_file", String(255), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("amount_paid >= 0", name="payment_amount_non_negative"),
+)
+Index("ix_payments_invoice_ref", payments.c.invoice_ref)
+
+reconciliation_runs = Table(
+    "reconciliation_runs",
+    metadata,
+    Column("run_id", Integer, primary_key=True, autoincrement=True),
+    Column("triggered_by", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("started_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+    Column("status", String(20), nullable=False, server_default="running"),
+    Column("total_invoices", Integer, nullable=False, server_default="0"),
+    Column("total_payments", Integer, nullable=False, server_default="0"),
+    Column("matched_count", Integer, nullable=False, server_default="0"),
+    Column("exception_count", Integer, nullable=False, server_default="0"),
+    CheckConstraint("status IN ('running', 'completed', 'failed')", name="run_status_allowed"),
+)
+
+reconciliation_matches = Table(
+    "reconciliation_matches",
+    metadata,
+    Column("match_id", Integer, primary_key=True, autoincrement=True),
+    Column("run_id", Integer, ForeignKey("reconciliation_runs.run_id"), nullable=True),
+    Column("invoice_id", String(20), ForeignKey("invoices.invoice_id"), nullable=False),
+    Column("payment_id", String(20), ForeignKey("payments.payment_id"), nullable=False),
+    Column("match_type", String(20), nullable=False),
+    Column("matched_amount", Numeric(12, 2, asdecimal=False), nullable=False),
+    Column("confidence", Numeric(5, 4, asdecimal=False), nullable=False, server_default="1.0"),
+    Column("created_by", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("match_type IN ('exact', 'normalised', 'manual', 'partial')", name="match_type_allowed"),
+)
+Index("ix_reconciliation_matches_invoice_id", reconciliation_matches.c.invoice_id)
+Index("ix_reconciliation_matches_payment_id", reconciliation_matches.c.payment_id)
+
+exceptions = Table(
+    "exceptions",
+    metadata,
+    Column("exception_id", Integer, primary_key=True, autoincrement=True),
+    Column("run_id", Integer, ForeignKey("reconciliation_runs.run_id"), nullable=True),
+    Column("category", String(30), nullable=False),
+    Column("severity", String(20), nullable=False, server_default="medium"),
+    Column("status", String(20), nullable=False, server_default="open"),
+    Column("invoice_id", String(20), ForeignKey("invoices.invoice_id"), nullable=True),
+    Column("payment_id", String(20), ForeignKey("payments.payment_id"), nullable=True),
+    Column("detail", Text, nullable=False),
+    Column("resolution_note", Text, nullable=True),
+    Column("assigned_to", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("resolved_by", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("resolved_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(
+        "category IN ('missing_payment', 'unknown_reference', 'reference_format', "
+        "'value_mismatch', 'duplicate', 'name_mismatch')",
+        name="exception_category_allowed",
+    ),
+    CheckConstraint("severity IN ('low', 'medium', 'high')", name="exception_severity_allowed"),
+    CheckConstraint("status IN ('open', 'under_review', 'resolved', 'dismissed')", name="exception_status_allowed"),
+)
+Index("ix_exceptions_status_category", exceptions.c.status, exceptions.c.category)
+
+audit_logs = Table(
+    "audit_logs",
+    metadata,
+    Column("log_id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("action", String(50), nullable=False),
+    Column("entity_type", String(50), nullable=False),
+    Column("entity_id", String(50), nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+Index("ix_audit_logs_entity", audit_logs.c.entity_type, audit_logs.c.entity_id)
+
+quarantine_records = Table(
+    "quarantine_records",
+    metadata,
+    Column("quarantine_id", Integer, primary_key=True, autoincrement=True),
+    Column("source_type", String(20), nullable=False),
+    Column("batch_id", String(64), nullable=False),
+    Column("raw_payload", Text, nullable=False),
+    Column("errors", Text, nullable=False),
+    Column("status", String(20), nullable=False, server_default="pending"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("source_type IN ('invoice', 'payment')", name="quarantine_source_allowed"),
+    CheckConstraint("status IN ('pending', 'reprocessed', 'discarded')", name="quarantine_status_allowed"),
+)
+
+
+def show_sql(dialect_name: str = "sqlite") -> str:
+    """Render CREATE TABLE and CREATE INDEX statements for SQLite or PostgreSQL."""
+    if dialect_name == "postgresql":
+        from sqlalchemy.dialects import postgresql as dialect_module
+    else:
+        from sqlalchemy.dialects import sqlite as dialect_module
+    dialect = dialect_module.dialect()
+    parts = [str(CreateTable(t).compile(dialect=dialect)).strip() + ";" for t in metadata.sorted_tables]
+    for table in metadata.sorted_tables:
+        parts += [str(CreateIndex(i).compile(dialect=dialect)).strip() + ";" for i in table.indexes]
+    return "\n\n".join(parts)
+
+
+if __name__ == "__main__":
+    print(show_sql(sys.argv[1] if len(sys.argv) > 1 else "sqlite"))

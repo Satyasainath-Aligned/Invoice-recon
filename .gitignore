@@ -1,0 +1,30 @@
+# Environment & secrets
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+backend/.pytest_cache/
+.ruff_cache/
+
+# Local databases & generated data
+database/db/*.db
+database/db/*.db-journal
+backend/data/raw/*
+backend/data/stage/*
+backend/data/quarantine/*
+backend/reports/*
+!backend/data/raw/.gitkeep
+!backend/data/stage/.gitkeep
+!backend/data/quarantine/.gitkeep
+!backend/reports/.gitkeep
+!database/db/.gitkeep
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo

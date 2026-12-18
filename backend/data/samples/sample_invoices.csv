@@ -1,0 +1,31 @@
+invoice_id,vendor,amount,due_date,status
+INV-001,Zen Office,1656.56,2026-12-20,matched
+INV-002,Orbit Foods,953.77,2026-12-13,matched
+INV-003,Orbit Foods,461.92,2026-11-16,open
+INV-004,Acme Supplies,2656.61,2027-01-24,matched
+INV-005,Zen Office,1075.41,2027-01-06,matched
+INV-006,Blue River Ltd,1896.18,2027-01-08,matched
+INV-007,Nova Traders,1514.62,2027-01-18,exception
+INV-008,Blue River Ltd,2637.43,2027-01-05,open
+INV-009,Nova Traders,619.65,2026-12-19,open
+INV-010,Blue River Ltd,1575.91,2027-01-06,matched
+INV-011,Kite Logistics,2836.56,2026-12-15,open
+INV-012,Blue River Ltd,2412.82,2027-01-01,open
+INV-013,Nova Traders,597.77,2026-12-17,open
+INV-014,Zen Office,1340.93,2026-12-29,matched
+INV-015,Zen Office,2891.42,2027-01-18,exception
+INV-016,Kite Logistics,2042.09,2026-12-17,matched
+INV-017,Nova Traders,1387.51,2027-01-12,open
+INV-018,Kite Logistics,2029.81,2026-12-12,exception
+INV-019,Orbit Foods,81.82,2027-01-13,open
+INV-020,Acme Supplies,1054.01,2027-01-09,open
+INV-021,Blue River Ltd,2680.04,2027-01-16,exception
+INV-022,Nova Traders,1044.01,2027-01-11,open
+INV-023,Acme Supplies,697.01,2027-01-23,open
+INV-024,Acme Supplies,2087.61,2026-12-02,matched
+INV-025,Blue River Ltd,701.75,2027-01-02,matched
+INV-026,Acme Supplies,1969.26,2026-12-28,matched
+INV-027,Acme Supplies,1500.27,2026-12-03,open
+INV-028,Kite Logistics,898.03,2026-11-30,open
+INV-029,Acme Supplies,2581.47,2026-12-04,open
+INV-030,Zen Office,2752.29,2026-12-24,open
