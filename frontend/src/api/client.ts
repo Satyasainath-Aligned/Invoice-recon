@@ -47,11 +47,11 @@ export async function apiRequest<T>(
   if (!response.ok) {
     let errorBody: ApiErrorBody = {
       code: "error",
-      message: response.statusText || "Request failed",
+      message: `Unexpected response from the API (${response.status})`,
     };
     try {
       const parsed = await response.json();
-      if (parsed?.error) {
+      if (parsed?.error && typeof parsed.error === "object" && parsed.error.message) {
         errorBody = parsed.error;
       }
     } catch {

@@ -52,7 +52,7 @@ export function LoginPage() {
               <input
                 className="input"
                 required
-                placeholder="clerk or clerk@reconcile.local"
+                placeholder="Enter username or email"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
               />
@@ -98,23 +98,6 @@ export function LoginPage() {
               {loading ? "Signing in..." : "Sign In"}
             </button>
           </form>
-
-          <div
-            style={{
-              marginTop: 16,
-              padding: "10px 12px",
-              borderRadius: 8,
-              background: "var(--bg-canvas)",
-              border: "1px solid var(--border-subtle)",
-              fontSize: 12,
-              color: "var(--text-secondary)",
-            }}
-          >
-            <strong>Demo accounts:</strong> <span className="mono">admin</span> /{" "}
-            <span className="mono">AdminPass123!</span> · <span className="mono">clerk</span> /{" "}
-            <span className="mono">ClerkPass123!</span> · <span className="mono">viewer</span> /{" "}
-            <span className="mono">ViewerPass123!</span>
-          </div>
 
           <div style={{ marginTop: 16, textAlign: "center", fontSize: 13, color: "var(--text-muted)" }}>
             New to ReconFlow?{" "}

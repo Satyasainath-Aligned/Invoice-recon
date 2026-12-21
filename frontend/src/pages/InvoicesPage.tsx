@@ -44,6 +44,7 @@ export function InvoicesPage({ refreshKey = 0 }: { refreshKey?: number }) {
       .then((res) => {
         setItems(res.items);
         setTotal(res.total);
+        setError(null);
       })
       .catch(setError);
   }, [status, search, dueFrom, dueTo, offset]);
@@ -93,6 +94,11 @@ export function InvoicesPage({ refreshKey = 0 }: { refreshKey?: number }) {
   return (
     <div className="card">
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+      {!canEdit && (
+        <div className="banner info">
+          <span>Read-only view: only clerks or admins can create or upload invoices.</span>
+        </div>
+      )}
 
       <div className="toolbar">
         <div className="filter-pills">

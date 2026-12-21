@@ -43,6 +43,7 @@ export function PaymentsPage({ refreshKey = 0 }: { refreshKey?: number }) {
       .then((res) => {
         setItems(res.items);
         setTotal(res.total);
+        setError(null);
       })
       .catch(setError);
   }, [search, paidFrom, paidTo, offset]);
@@ -114,6 +115,11 @@ export function PaymentsPage({ refreshKey = 0 }: { refreshKey?: number }) {
   return (
     <div className="card">
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+      {!canEdit && (
+        <div className="banner info">
+          <span>Read-only view: only clerks or admins can record or upload bank payments.</span>
+        </div>
+      )}
 
       <div className="toolbar">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

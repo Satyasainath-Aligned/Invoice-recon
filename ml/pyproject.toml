@@ -1,0 +1,28 @@
+[project]
+name = "invoice-reconciliation-ml"
+version = "0.1.0"
+description = "Data reasoning, predictive exception-risk pipeline, and RAG assistant for Invoice & Payment Reconciliation"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.9.0",
+    "sqlalchemy>=2.0.30",
+]
+
+[project.optional-dependencies]
+risk = [
+    "joblib>=1.4.0",
+    "mlflow>=2.18.0",
+    "pandas>=2.2.0",
+    "scikit-learn>=1.5.0",
+]
+llm = [
+    "anthropic>=0.40.0",
+    "openai>=1.50.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/recon_ml"]

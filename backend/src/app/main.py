@@ -8,6 +8,11 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.exceptions import register_error_handlers
+from app.core.ml_bridge import ensure_ml_on_path
+
+ensure_ml_on_path()
+from recon_ml.llm.chunking import DEFAULT_DOCS_DIR
+from recon_ml.llm.search import Retriever
 from app.repositories.audit_repo import AuditRepository
 from app.repositories.invoice_repo import InvoiceRepository
 from app.repositories.payment_repo import PaymentRepository
@@ -37,8 +42,8 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     user_repo = UserRepository(db_engine)
@@ -76,6 +81,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         audit_repo=audit_repo,
     )
     app.state.export_service = ExportService(recon_repo=recon_repo)
+    app.state.retriever = Retriever(docs_dir=DEFAULT_DOCS_DIR)
 
     register_error_handlers(app)
     app.include_router(health_router)

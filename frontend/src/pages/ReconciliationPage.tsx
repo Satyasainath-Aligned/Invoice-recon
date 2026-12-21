@@ -28,6 +28,7 @@ export function ReconciliationPage({ refreshKey = 0 }: { refreshKey?: number }) 
       .then(([r, m]) => {
         setRuns(r);
         setMatches(m);
+        setError(null);
       })
       .catch(setError);
   }, [matchFilter]);
@@ -133,7 +134,7 @@ export function ReconciliationPage({ refreshKey = 0 }: { refreshKey?: number }) 
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
-      {canEdit && (
+      {canEdit ? (
         <div className="card">
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <div>
@@ -166,6 +167,10 @@ export function ReconciliationPage({ refreshKey = 0 }: { refreshKey?: number }) 
             </div>
           </div>
         </div>
+      ) : (
+        <div className="banner info">
+          <span>Read-only view: only clerks or admins can run reconciliation or create manual matches.</span>
+        </div>
       )}
 
       <div className="card">
@@ -191,7 +196,11 @@ export function ReconciliationPage({ refreshKey = 0 }: { refreshKey?: number }) 
           rows={matches}
           columns={matchColumns}
           rowKey={(r) => r.match_id}
-          emptyMessage="No matched pairs yet. Run reconciliation above."
+          emptyMessage={
+            canEdit
+              ? "No matched pairs yet. Run reconciliation above."
+              : "No matched pairs yet. Ask a clerk or admin to run reconciliation."
+          }
         />
       </div>
 
