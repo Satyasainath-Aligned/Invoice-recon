@@ -44,15 +44,17 @@ ReconFlow enforces role-based access control (**RBAC**) on both the API and the 
 | **`admin`** | Finance Ops Admin, Platform Owner | Manage user accounts, assign roles, activate/deactivate users, inspect full compliance audit history | Everything `clerk` can view **plus** Compliance Audit Log & user directory | Everything `clerk` can modify **plus** update user roles and active/inactive status |
 
 ### Local Development Accounts
-Created by `python -m app.db.seed --with-samples` (these credentials are intentionally **not** displayed in the login UI):
+Run `python -m app.db.seed --with-samples` to create initial local accounts (`admin`, `clerk`, `viewer`) and sample data. No default passwords are documented here or displayed in the login UI.
 
-| Username | Password | Role |
-| --- | --- | --- |
-| `admin` | `AdminPass123!` | `admin` |
-| `clerk` | `ClerkPass123!` | `clerk` |
-| `viewer` | `ViewerPass123!` | `viewer` |
+To choose your own passwords, set these in your local `.env` (never commit `.env`):
+```ini
+SEED_ADMIN_PASSWORD=<strong-password>
+SEED_CLERK_PASSWORD=<strong-password>
+SEED_VIEWER_PASSWORD=<strong-password>
+```
+New users can also self-register at `/register` (accounts always start with the read-only `viewer` role).
 
-> **Never reuse development passwords in staging or production.** Override seeded accounts via environment/admin workflows before deploying.
+> **Production safety:** `seed.py` refuses to use fallback dev passwords when `APP_ENV` is set to `prod` or `production`.
 
 ---
 
