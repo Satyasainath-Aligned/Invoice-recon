@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 WINDOW_START = date(2026, 1, 1)
 WINDOW_END = date(2028, 12, 31)
@@ -21,6 +21,20 @@ class InvoiceContractRow(BaseModel):
     due_date: date
     status: Literal["open", "matched", "exception"] = "open"
     notes: str | None = Field(default=None, max_length=2000)
+    received_on: date | None = None
+    po_number: str | None = Field(default=None, max_length=50)
+    has_po: bool | None = None
+    line_count: int | None = Field(default=None, ge=1)
+    origin: str | None = Field(default=None, min_length=1, max_length=50)
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_has_po(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            value = dict(value)
+            if value.get("has_po") is None and value.get("po_number") is not None:
+                value["has_po"] = bool(str(value["po_number"]).strip())
+        return value
 
     @field_validator("due_date")
     @classmethod

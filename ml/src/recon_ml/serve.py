@@ -62,6 +62,8 @@ def model_status(path: Path | None = None) -> dict[str, Any]:
         "threshold": float(card.get("threshold", DEFAULT_THRESHOLD)) if card else DEFAULT_THRESHOLD,
         "trained_at": card.get("trained_at") if card else None,
         "calibrated": bool(card.get("calibrated", False)) if card else False,
+        "target_mode": card.get("target_mode") if card else None,
+        "evaluation_summary": card.get("evaluation_summary") if card else None,
         "score_warning": (
             card.get("score_warning")
             if card

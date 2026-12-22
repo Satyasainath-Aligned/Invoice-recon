@@ -47,27 +47,25 @@ def dynamic_three_way_split(
     train_frac: float = 0.55,
     valid_frac: float = 0.20,
 ):
-    """Split chronologically by date quantiles so new arriving data automatically shifts cutoffs."""
+    """Split by distinct event dates so rows from one day never cross a boundary."""
     ordered = df.sort_values(date_col, kind="stable").reset_index(drop=True)
-    n = len(ordered)
-    if n < 10:
-        raise ValueError(f"Need at least 10 rows for a 3-way split, got {n}.")
+    dates = ordered[date_col].drop_duplicates().tolist()
+    if len(dates) < 3:
+        raise ValueError(
+            f"Need at least 3 distinct event dates for a chronological 3-way split, got {len(dates)}."
+        )
 
-    valid_idx = max(1, min(n - 2, int(n * train_frac)))
-    holdout_idx = max(valid_idx + 1, min(n - 1, int(n * (train_frac + valid_frac))))
-    valid_from = str(ordered.loc[valid_idx, date_col])
-    holdout_from = str(ordered.loc[holdout_idx, date_col])
+    valid_idx = max(1, min(len(dates) - 2, int(len(dates) * train_frac)))
+    holdout_idx = max(
+        valid_idx + 1,
+        min(len(dates) - 1, int(len(dates) * (train_frac + valid_frac))),
+    )
+    valid_from = str(dates[valid_idx])
+    holdout_from = str(dates[holdout_idx])
 
     train = ordered[ordered[date_col] < valid_from]
     valid = ordered[(ordered[date_col] >= valid_from) & (ordered[date_col] < holdout_from)]
     holdout = ordered[ordered[date_col] >= holdout_from]
-
-    if train.empty or valid.empty or holdout.empty:
-        train = ordered.iloc[:valid_idx]
-        valid = ordered.iloc[valid_idx:holdout_idx]
-        holdout = ordered.iloc[holdout_idx:]
-        valid_from = str(valid.iloc[0][date_col])
-        holdout_from = str(holdout.iloc[0][date_col])
 
     return (
         add_features(train),

@@ -9,6 +9,7 @@ All 4 sources below are 100% real, free, no-API-key Socrata datasets actively up
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -46,6 +47,16 @@ def _iso_date(raw: Any) -> str | None:
         return None
     text = str(raw).strip()
     return text[:10] if len(text) >= 10 else None
+
+
+def _count_invoice_refs(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.lower() in {"none", "null", "n/a"}:
+        return None
+    refs = [part.strip() for part in re.split(r"[,;|]", text) if part.strip()]
+    return len(refs) or None
 
 
 def _stable_digits(prefix_digit: str, raw_key: str, width: int = 8) -> str:
@@ -116,6 +127,11 @@ def fetch_montgomery_md_records(
                 "vendor": vendor,
                 "amount": amount,
                 "due_date": inv_date,
+                "received_on": inv_date,
+                "po_number": po or None,
+                "has_po": bool(po),
+                "line_count": 1 if row.get("invoice_line") not in (None, "") else None,
+                "origin": "montgomery_md",
                 "status": "open",
                 "notes": " | ".join(note_parts),
             }
@@ -197,6 +213,11 @@ def fetch_college_station_records(
                 "vendor": vendor,
                 "amount": amount,
                 "due_date": pay_date,
+                "received_on": None,
+                "po_number": None,
+                "has_po": None,
+                "line_count": None,
+                "origin": "college_station_tx",
                 "status": "open",
                 "notes": f"College Station TX | inv={raw_inv} | chk={raw_chk} | cat={category}",
             }
@@ -264,6 +285,11 @@ def fetch_cook_county_records(
                 "vendor": vendor,
                 "amount": amount,
                 "due_date": chk_date,
+                "received_on": None,
+                "po_number": None,
+                "has_po": None,
+                "line_count": _count_invoice_refs(paid_refs),
+                "origin": "cook_county_il",
                 "status": "open",
                 "notes": f"Cook County IL | chk={raw_chk} | invoices_paid={paid_refs[:300]}",
             }

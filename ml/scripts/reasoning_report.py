@@ -22,16 +22,18 @@ DEFAULT_DB = Path(__file__).resolve().parents[2] / "database" / "db" / "dev.db"
 ROLLING_WINDOW = 20
 BASELINE_RATE_THRESHOLD = 0.25
 
-PRE_MATCH_FEATURES = ["vendor", "amount", "vendor_recent_exception_rate"]
+PRE_MATCH_FEATURES = ["vendor", "amount", "received_on", "has_po", "line_count", "origin"]
 LEAK_AUDIT_COLS = ["status", "has_notes", "has_match_row"]
 
 
-def load_rows(db_path: Path) -> list[dict]:
+def load_rows(db_path: Path, target_mode: str = "any") -> list[dict]:
     """Load invoices with vendor names and post-outcome flags (read-only).
 
     Excludes low-severity `reference_format` notices from `became_exception` so the
     target label tracks actionable payment/reconciliation exceptions.
     """
+    if target_mode not in {"any", "high_impact"}:
+        raise ValueError(f"Unsupported target mode: {target_mode}")
     if not db_path.exists():
         raise FileNotFoundError(f"Database not found: {db_path}")
 
@@ -46,22 +48,31 @@ def load_rows(db_path: Path) -> list[dict]:
                 v.name AS vendor,
                 i.amount,
                 i.due_date,
+                i.received_on,
                 i.created_at,
+                i.po_number,
+                i.has_po,
+                i.line_count,
+                i.origin,
                 i.status,
                 CASE WHEN i.notes IS NOT NULL AND TRIM(i.notes) != '' THEN 1 ELSE 0 END AS has_notes,
                 CASE WHEN EXISTS (
                     SELECT 1
                     FROM exceptions e
                     WHERE e.invoice_id = i.invoice_id
-                      AND e.category != 'reference_format'
+                      AND (
+                        (:target_mode = 'any' AND e.category != 'reference_format')
+                        OR (:target_mode = 'high_impact' AND e.severity = 'high')
+                      )
                 ) THEN 1 ELSE 0 END AS became_exception,
                 CASE WHEN EXISTS (
                     SELECT 1 FROM reconciliation_matches m WHERE m.invoice_id = i.invoice_id
                 ) THEN 1 ELSE 0 END AS has_match_row
             FROM invoices i
             JOIN vendors v ON v.vendor_id = i.vendor_id
-            ORDER BY i.due_date ASC, i.invoice_id ASC
-            """
+            ORDER BY i.invoice_id ASC
+            """,
+            {"target_mode": target_mode},
         ).fetchall()
     finally:
         conn.close()
@@ -70,27 +81,39 @@ def load_rows(db_path: Path) -> list[dict]:
     recent_outcomes: defaultdict[str, deque[int]] = defaultdict(lambda: deque(maxlen=ROLLING_WINDOW))
     for r in raw:
         row = dict(r)
-        history = recent_outcomes[row["vendor"]]
-        # Point-in-time rolling rate: strictly prior invoices for this vendor only.
-        row["vendor_recent_exception_rate"] = round((sum(history) / len(history)) if history else 0.0, 4)
+        row["event_date"] = (
+            row["received_on"] or str(row["created_at"] or "")[:10] or row["due_date"]
+        )
+        row["origin"] = row["origin"] or None
+        row["received_on"] = row["received_on"] or None
         rows.append(row)
-        history.append(row["became_exception"])
+
+    rows.sort(key=lambda row: (row["event_date"], row["invoice_id"]))
+    by_event_date: defaultdict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        by_event_date[row["event_date"]].append(row)
+    for event_date in sorted(by_event_date):
+        day_rows = by_event_date[event_date]
+        for row in day_rows:
+            history = recent_outcomes[row["vendor"]]
+            row["vendor_recent_exception_rate"] = round(
+                (sum(history) / len(history)) if history else 0.0, 4
+            )
+        for row in day_rows:
+            history = recent_outcomes[row["vendor"]]
+            history.append(row["became_exception"])
     return rows
 
 
 def time_split(rows: list[dict], train_fraction: float = 0.75) -> tuple[list[dict], list[dict], str]:
-    """Split chronologically by `due_date` (keeps all rows on the cutoff date in test)."""
-    dates = sorted(r["due_date"] for r in rows)
+    """Split chronologically by pre-match event date, keeping cutoff dates together."""
+    dates = sorted({r["event_date"] for r in rows})
     if len(dates) < 2:
         return rows, [], dates[0] if dates else "n/a"
     target_idx = max(1, min(len(dates) - 1, int(len(dates) * train_fraction)))
     cutoff = dates[target_idx]
-    train = [r for r in rows if r["due_date"] < cutoff]
-    test = [r for r in rows if r["due_date"] >= cutoff]
-    if not train or not test:
-        train = rows[:target_idx]
-        test = rows[target_idx:]
-        cutoff = test[0]["due_date"]
+    train = [r for r in rows if r["event_date"] < cutoff]
+    test = [r for r in rows if r["event_date"] >= cutoff]
     return train, test, cutoff
 
 
@@ -168,11 +191,12 @@ def recall_by_vendor(test: list[dict], y_pred: list[int]) -> dict[str, float | s
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Read-only Module 17 data-reasoning report.")
+    parser = argparse.ArgumentParser(description="Read-only pre-match data-reasoning report.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="Path to SQLite database file.")
+    parser.add_argument("--target", choices=("any", "high_impact"), default="any")
     args = parser.parse_args()
 
-    rows = load_rows(args.db)
+    rows = load_rows(args.db, target_mode=args.target)
     total = len(rows)
     if total == 0:
         print(f"No invoices found in {args.db}.")
@@ -185,15 +209,21 @@ def main() -> None:
     )
 
     print(f"Database: {args.db}")
+    print(f"Target:   {args.target}")
     print(f"History:  {total} invoices | became_exception = 1: {positives} ({rate:.1%})")
     print(f"Status vs exceptions table mismatch: {status_mismatch} row(s)")
+
+    print("\nPre-match metadata missingness:")
+    for column in ("has_po", "line_count", "origin", "received_on"):
+        missing = sum(1 for row in rows if row.get(column) is None or row.get(column) == "")
+        print(f"  - {column}: {missing}/{total} ({missing / total:.1%})")
 
     train, test, cutoff = time_split(rows)
     train_pos = sum(r["became_exception"] for r in train)
     test_pos = sum(r["became_exception"] for r in test)
     print(
-        f"Split:    {len(train)} train (due_date < {cutoff}, {train_pos} pos) | "
-        f"{len(test)} test (due_date >= {cutoff}, {test_pos} pos)"
+        f"Split:    {len(train)} train (event_date < {cutoff}, {train_pos} pos) | "
+        f"{len(test)} test (event_date >= {cutoff}, {test_pos} pos)"
     )
 
     if total < 200 or test_pos < 20:

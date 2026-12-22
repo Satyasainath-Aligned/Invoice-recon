@@ -45,6 +45,23 @@ def clean_date(value: Any) -> Any:
     return raw
 
 
+def clean_optional_bool(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return value
+    if value in (0, 0.0):
+        return False
+    if value in (1, 1.0):
+        return True
+    normalized = clean_text(value).lower()
+    if normalized in {"0", "false", "no", "n"}:
+        return False
+    if normalized in {"1", "true", "yes", "y"}:
+        return True
+    return value
+
+
 def deduplicate_latest(rows: list[dict[str, Any]], key_field: str) -> list[dict[str, Any]]:
     """Keep the newest record per non-empty key when exported_at or updated_at is present."""
     ts_field = None
@@ -83,6 +100,11 @@ def clean_invoice_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "due_date": clean_date(row.get("due_date")),
                 "status": status_raw.lower() if status_raw else "open",
                 "notes": clean_text(row.get("notes")) or None,
+                "received_on": clean_date(row.get("received_on")),
+                "po_number": clean_text(row.get("po_number")) or None,
+                "has_po": clean_optional_bool(row.get("has_po")),
+                "line_count": row.get("line_count"),
+                "origin": clean_text(row.get("origin")) or None,
             }
         )
     return cleaned

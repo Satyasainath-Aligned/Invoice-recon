@@ -31,6 +31,11 @@ class InvoiceRepository:
             invoices.c.due_date,
             invoices.c.status,
             invoices.c.notes,
+            invoices.c.received_on,
+            invoices.c.po_number,
+            invoices.c.has_po,
+            invoices.c.line_count,
+            invoices.c.origin,
             invoices.c.created_at,
             invoices.c.updated_at,
         ).join(vendors, vendors.c.vendor_id == invoices.c.vendor_id)
@@ -100,6 +105,11 @@ class InvoiceRepository:
                     due_date=payload["due_date"],
                     status=payload.get("status", "open"),
                     notes=payload.get("notes"),
+                    received_on=payload.get("received_on"),
+                    po_number=payload.get("po_number"),
+                    has_po=payload.get("has_po"),
+                    line_count=payload.get("line_count"),
+                    origin=payload.get("origin"),
                     created_at=now,
                     updated_at=now,
                 )
@@ -133,6 +143,11 @@ class InvoiceRepository:
                     "due_date": r["due_date"],
                     "status": r.get("status", "open"),
                     "notes": r.get("notes"),
+                    "received_on": r.get("received_on"),
+                    "po_number": r.get("po_number"),
+                    "has_po": r.get("has_po"),
+                    "line_count": r.get("line_count"),
+                    "origin": r.get("origin"),
                     "created_at": now,
                     "updated_at": now,
                 }
@@ -147,6 +162,11 @@ class InvoiceRepository:
                     "due_date": stmt.excluded.due_date,
                     "status": stmt.excluded.status,
                     "updated_at": stmt.excluded.updated_at,
+                    "received_on": stmt.excluded.received_on,
+                    "po_number": stmt.excluded.po_number,
+                    "has_po": stmt.excluded.has_po,
+                    "line_count": stmt.excluded.line_count,
+                    "origin": stmt.excluded.origin,
                 },
             )
             conn.execute(stmt, db_rows)
