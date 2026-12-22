@@ -5,6 +5,7 @@ import { dashboardApi } from "../api/dashboardApi";
 import { ErrorBanner } from "../components/common/ErrorBanner";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { AgingBucketsCard } from "../components/dashboard/AgingBucketsCard";
+import { DailyBriefingCard } from "../components/dashboard/DailyBriefingCard";
 import { ExceptionBreakdownChart } from "../components/dashboard/ExceptionBreakdownChart";
 import { KpiCard } from "../components/dashboard/KpiCard";
 import { RealDataSyncCard } from "../components/dashboard/RealDataSyncCard";
@@ -90,6 +91,11 @@ export function DashboardPage({ refreshKey = 0 }: { refreshKey?: number }) {
           }
         />
       </div>
+
+      <DailyBriefingCard
+        refreshKey={refreshKey + localRefresh}
+        onRefresh={() => setLocalRefresh((n) => n + 1)}
+      />
 
       {/* Middle Charts Row */}
       <div className="grid-2">

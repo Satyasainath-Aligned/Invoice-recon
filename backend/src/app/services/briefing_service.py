@@ -8,6 +8,7 @@ def build_daily_briefing(
     aging: dict[str, Any],
     charts: dict[str, Any],
     sync: dict[str, Any],
+    model: dict[str, Any],
 ) -> dict[str, Any]:
     active = summary["active_exceptions_count"]
     high = summary["high_severity_exceptions"]
@@ -24,6 +25,9 @@ def build_daily_briefing(
         f"Match rate: {summary['match_rate_percent']}%",
         f"Open exposure: {summary['open_exposure_amount']:,.2f}",
         f"Latest sync status: {sync['last_status']}",
+        f"ML risk model: deployed ({model['model']})"
+        if model["deployed"]
+        else "ML risk model: not deployed (rule-based only)",
     ]
     risks: list[str] = []
     actions: list[str] = []

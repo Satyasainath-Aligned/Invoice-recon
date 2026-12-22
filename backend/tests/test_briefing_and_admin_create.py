@@ -78,3 +78,17 @@ def test_briefing_matches_dashboard(client):
     assert res.status_code == 200
     summary = client.get("/api/v1/dashboard/summary", headers=headers).json()
     assert f"Total invoices: {summary['total_invoices']}" in res.json()["highlights"]
+
+
+def test_briefing_reports_model_status(client, tmp_path, monkeypatch):
+    model_path = tmp_path / "final.joblib"
+    monkeypatch.setenv("MODEL_PATH", str(model_path))
+    headers = auth(client, "viewer")
+
+    res = client.get("/api/v1/briefing/daily", headers=headers)
+    assert "ML risk model: not deployed (rule-based only)" in res.json()["highlights"]
+
+    model_path.write_bytes(b"placeholder")
+    (tmp_path / "champion.json").write_text('{"champion": "test_model"}', encoding="utf-8")
+    res = client.get("/api/v1/briefing/daily", headers=headers)
+    assert "ML risk model: deployed (test_model)" in res.json()["highlights"]
