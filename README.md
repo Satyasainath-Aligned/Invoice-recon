@@ -108,7 +108,7 @@ Instead of relying only on fake sample rows, ReconFlow connects directly to **re
 
 | Method | How it works | When to use |
 | --- | --- | --- |
-| **1. Automatic Daily Sync (built-in)** | FastAPI `lifespan` runs a background daemon thread (`RealDataSyncService`) controlled by `.env`: `AUTO_SYNC_ENABLED=true`, `AUTO_SYNC_INTERVAL_HOURS=24`, `AUTO_SYNC_LIMIT=200`. | Runs automatically every 24h while the backend is running. Shared database — everyone sees the fresh data. |
+| **1. Automatic Sync (built-in)** | FastAPI `lifespan` runs a background daemon thread (`RealDataSyncService`) controlled by `.env`: `AUTO_SYNC_ENABLED=true`, `AUTO_SYNC_INTERVAL_HOURS=3` (default), `AUTO_SYNC_LIMIT=200` (first run), `AUTO_SYNC_MAX_ROWS=2000` (per incremental run), `AUTO_SYNC_RUN_ON_START=true`. | Runs once shortly after startup, then every 3h while the backend is running. Each run fetches only invoices newer than the newest one already stored (7-day overlap, paged), retries with backoff, and after a failure retries sooner than the normal interval. Shared database — everyone sees the fresh data. |
 | **2. Manual `Sync NYC Data` Button** | `clerk` / `admin` clicks **Sync NYC Data** in the **Live Data Feed** card on `/dashboard` (`POST /api/v1/sync/run`). | Pull fresh data immediately and auto-refresh Dashboard KPIs, charts, and aging buckets. |
 | **3. CLI Sync / External Scheduler** | Run from `backend/`:<br>`uv run python scripts/sync_real_data.py --limit 500`<br>*(Add `--reset` to wipe old transactional rows while keeping user accounts & chat history.)* | First-time bulk load, or scheduling via Windows Task Scheduler / Linux `cron` / cloud CronJob in production. |
 

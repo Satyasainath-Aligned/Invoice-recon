@@ -28,6 +28,7 @@ from app.services.dashboard_service import DashboardService
 from app.services.exception_service import ExceptionService
 from app.services.export_service import ExportService
 from app.services.ingestion_service import IngestionService
+from app.services.nyc_open_data import NOTES_PREFIX
 from app.services.reconciliation_service import ReconciliationService
 from app.services.sync_scheduler import RealDataSyncService
 
@@ -101,6 +102,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         ingestion_service=app.state.ingestion_service,
         reconciliation_service=app.state.reconciliation_service,
         audit_repo=audit_repo,
+        watermark_provider=lambda: invoice_repo.latest_due_date_for_notes_prefix(NOTES_PREFIX),
     )
     app.state.retriever = Retriever(docs_dir=DEFAULT_DOCS_DIR)
 
