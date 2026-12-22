@@ -204,7 +204,7 @@ export function AppLayout({
             className="btn btn-outline btn-block btn-sm"
             onClick={() => {
               logout();
-              navigate("/login");
+              navigate("/");
             }}
           >
             <LogOut size={14} />

@@ -18,6 +18,7 @@ export interface SyncSummary {
   run_id: number;
   matched_count: number;
   exception_count: number;
+  since?: string | null;
 }
 
 export interface SyncStatus {
@@ -33,6 +34,8 @@ export interface SyncStatus {
   last_summary: SyncSummary | null;
   last_error: string | null;
   next_run_at: string | null;
+  consecutive_failures?: number;
+  synced_through?: string | null;
 }
 
 export const syncApi = {

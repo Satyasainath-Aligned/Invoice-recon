@@ -4,22 +4,45 @@ import { syncApi, SyncStatus } from "../../api/syncApi";
 import { useAuth } from "../../context/AuthContext";
 import { ErrorBanner } from "../common/ErrorBanner";
 
+function formatRelativeCountdown(iso: string, nowMs: number): string {
+  const targetMs = new Date(iso).getTime();
+  const diffSec = Math.round((targetMs - nowMs) / 1000);
+  const timeLabel = new Date(iso).toLocaleString();
+  if (diffSec <= 0) return `due now (${timeLabel})`;
+  const totalMin = Math.floor(diffSec / 60);
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours > 0) return `in ${hours}h ${mins}m (${timeLabel})`;
+  if (mins > 0) return `in ${mins}m (${timeLabel})`;
+  return `in ${diffSec}s (${timeLabel})`;
+}
+
 export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
   const { hasRole } = useAuth();
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [selectedSource, setSelectedSource] = useState<string>("all");
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadStatus = () => {
     syncApi
       .status()
-      .then(setStatus)
+      .then((next) => {
+        setStatus(next);
+        setNowMs(Date.now());
+      })
       .catch(() => {});
   };
 
   useEffect(() => {
     loadStatus();
+    const tick = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    const poll = window.setInterval(loadStatus, 60_000);
+    return () => {
+      window.clearInterval(tick);
+      window.clearInterval(poll);
+    };
   }, []);
 
   const handleSync = async () => {
@@ -28,6 +51,7 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
     try {
       const updated = await syncApi.run(selectedSource);
       setStatus(updated);
+      setNowMs(Date.now());
       onSynced?.();
     } catch (err) {
       setError(err);
@@ -62,12 +86,18 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
                   ? `Auto-sync: every ${status.interval_hours}h`
                   : "Manual only"}
             </span>
+            {Boolean(status.consecutive_failures && status.consecutive_failures > 0) && (
+              <span className="badge badge-high mono">{status.consecutive_failures} failed</span>
+            )}
           </div>
           <p className="card-subtitle">
             {status.last_run_at
               ? `Last sync: ${new Date(status.last_run_at).toLocaleString()}`
               : "No in-app sync triggered in this session yet"}
-            {status.next_run_at ? ` · Next scheduled: ${new Date(status.next_run_at).toLocaleString()}` : ""}
+            {status.next_run_at
+              ? ` · Next sync: ${formatRelativeCountdown(status.next_run_at, nowMs)}`
+              : ""}
+            {status.synced_through ? ` · NYC watermark: ${status.synced_through}` : ""}
           </p>
         </div>
 

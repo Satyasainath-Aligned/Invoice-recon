@@ -8,6 +8,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ExceptionsPage } from "./pages/ExceptionsPage";
 import { IngestionQuarantinePage } from "./pages/IngestionQuarantinePage";
 import { InvoicesPage } from "./pages/InvoicesPage";
+import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PaymentsPage } from "./pages/PaymentsPage";
 import { ReconciliationPage } from "./pages/ReconciliationPage";
@@ -41,6 +42,7 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
@@ -109,7 +111,7 @@ export function App() {
             }
           />
 
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
