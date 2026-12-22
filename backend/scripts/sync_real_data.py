@@ -1,11 +1,11 @@
-"""CLI sync script: fetch real NYC Open Data invoices/payments into ReconFlow & reconcile.
+"""CLI sync script: fetch real public invoices/payments into ReconFlow & reconcile.
 
 Examples (run from backend/):
-    # Start fresh (removes fake sample records, keeps users & chat history) and load 500 real rows:
-    uv run python scripts/sync_real_data.py --reset --limit 500
+    # Sync all 4 verified sources (fresh start removes old sample rows, keeps users & chat history):
+    uv run python scripts/sync_real_data.py --source all --limit 150 --reset
 
-    # Incremental daily sync (safe/idempotent, suitable for Windows Task Scheduler or cron):
-    uv run python scripts/sync_real_data.py --limit 200
+    # Sync one specific source:
+    uv run python scripts/sync_real_data.py --source montgomery_md --limit 200
 """
 from __future__ import annotations
 
@@ -30,7 +30,8 @@ from app.db.schema import (  # noqa: E402
     vendors,
 )
 from app.main import create_app  # noqa: E402
-from app.services.nyc_open_data import SOURCE_TAG, fetch_nyc_omo_records, to_json_bytes  # noqa: E402
+from app.services.nyc_open_data import to_json_bytes  # noqa: E402
+from app.services.sources import SOURCE_CONNECTORS, fetch_source_records  # noqa: E402
 
 
 def reset_transactional_data(engine) -> None:
@@ -50,8 +51,10 @@ def reset_transactional_data(engine) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync real NYC Open Data OMO invoices into ReconFlow.")
-    parser.add_argument("--limit", type=int, default=500, help="Number of latest real rows to fetch (max 5000).")
+    valid_choices = ["all", *SOURCE_CONNECTORS.keys()]
+    parser = argparse.ArgumentParser(description="Sync real public invoice/payment feeds into ReconFlow.")
+    parser.add_argument("--source", choices=valid_choices, default="nyc_hpd", help="Source ID or 'all'.")
+    parser.add_argument("--limit", type=int, default=200, help="Max rows to fetch per source (max 5000).")
     parser.add_argument("--offset", type=int, default=0, help="Socrata pagination offset.")
     parser.add_argument("--min-date", type=str, default="2026-01-01", help="Minimum invoice date (YYYY-MM-DD).")
     parser.add_argument("--tolerance", type=float, default=0.50, help="Reconciliation amount tolerance.")
@@ -66,37 +69,33 @@ def main() -> int:
     engine = get_engine()
     app = create_app(engine)
 
-    print(f"Fetching up to {args.limit} real records from {SOURCE_TAG} (since {args.min_date})...")
-    inv_rows, pay_rows = fetch_nyc_omo_records(limit=args.limit, min_date=args.min_date, offset=args.offset)
-    print(f"Fetched {len(inv_rows)} invoices and {len(pay_rows)} payments.")
-
-    if not inv_rows:
-        print("No records fetched — aborting without modifying database.")
-        return 1
-
+    targets = list(SOURCE_CONNECTORS.keys()) if args.source == "all" else [args.source]
     if args.reset:
         reset_transactional_data(engine)
-        print("Cleared previous transactional/sample data (kept users & chat history).")
+        print("Cleared previous transactional data (kept users & chat history).")
 
     admin = app.state.user_repo.get_by_username("admin")
     actor_id = int(admin["user_id"]) if admin else None
 
-    inv_res = app.state.ingestion_service.ingest_invoices(
-        filename="nyc_open_data_invoices.json",
-        content=to_json_bytes(inv_rows),
-        actor_user_id=actor_id,
-    )
-    pay_res = app.state.ingestion_service.ingest_payments(
-        filename="nyc_open_data_payments.json",
-        content=to_json_bytes(pay_rows),
-        actor_user_id=actor_id,
-    )
-    print(
-        f"Ingested invoices: {inv_res['upserted_rows']} upserted, {inv_res['quarantined_rows']} quarantined"
-    )
-    print(
-        f"Ingested payments: {pay_res['upserted_rows']} upserted, {pay_res['quarantined_rows']} quarantined"
-    )
+    for src_id in targets:
+        print(f"Fetching up to {args.limit} records from {src_id} (since {args.min_date})...")
+        inv_rows, pay_rows = fetch_source_records(
+            src_id, limit=args.limit, min_date=args.min_date, offset=args.offset
+        )
+        inv_res = app.state.ingestion_service.ingest_invoices(
+            filename=f"{src_id}_invoices.json",
+            content=to_json_bytes(inv_rows),
+            actor_user_id=actor_id,
+        )
+        pay_res = app.state.ingestion_service.ingest_payments(
+            filename=f"{src_id}_payments.json",
+            content=to_json_bytes(pay_rows),
+            actor_user_id=actor_id,
+        )
+        print(
+            f"  [{src_id}] invoices: {inv_res['upserted_rows']} upserted ({inv_res['quarantined_rows']} quar) | "
+            f"payments: {pay_res['upserted_rows']} upserted ({pay_res['quarantined_rows']} quar)"
+        )
 
     if not args.skip_reconcile:
         run = app.state.reconciliation_service.run_reconciliation(actor_user_id=actor_id, tolerance=args.tolerance)

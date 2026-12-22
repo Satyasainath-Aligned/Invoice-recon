@@ -68,24 +68,31 @@ def test_sync_endpoints_rbac_and_idempotent_reconcile(
     # Viewer can read status, cannot trigger sync
     st = client.get("/api/v1/sync/status", headers=seeded_tokens["viewer"])
     assert st.status_code == 200
-    assert st.json()["enabled"] is True and st.json()["interval_hours"] == 24
+    body = st.json()
+    assert body["enabled"] is True and body["interval_hours"] == 24
+    assert len(body["available_sources"]) == 4
     assert client.post("/api/v1/sync/run", headers=seeded_tokens["viewer"]).status_code == 403
 
     # Clerk triggers sync -> 1 matched, 1 mismatch exception
-    run1 = client.post("/api/v1/sync/run", headers=seeded_tokens["clerk"])
+    run1 = client.post("/api/v1/sync/run", json={"source": "montgomery_md"}, headers=seeded_tokens["clerk"])
     assert run1.status_code == 200
     b1 = run1.json()
     assert b1["last_status"] == "ok"
+    assert b1["last_summary"]["sources"] == ["montgomery_md"]
     assert b1["last_summary"]["fetched_invoices"] == 2
     assert b1["last_summary"]["matched_count"] == 1
     assert b1["last_summary"]["exception_count"] == 1
 
     # Re-running sync is idempotent (still 2 invoices, 1 matched, 1 exception)
-    run2 = client.post("/api/v1/sync/run", headers=seeded_tokens["clerk"])
+    run2 = client.post("/api/v1/sync/run", json={"source": "montgomery_md"}, headers=seeded_tokens["clerk"])
     assert run2.status_code == 200
     assert run2.json()["last_summary"]["matched_count"] == 1
     assert run2.json()["last_summary"]["exception_count"] == 1
     assert app.state.invoice_repo.count() == 2
+
+    # Unknown source returns 502 error
+    bad = client.post("/api/v1/sync/run", json={"source": "nonexistent"}, headers=seeded_tokens["clerk"])
+    assert bad.status_code == 502
 
     # Logged to audit_logs
     logs = app.state.audit_repo.list_recent(limit=20)

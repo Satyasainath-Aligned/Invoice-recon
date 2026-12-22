@@ -1,4 +1,4 @@
-"""Read-only MCP server (stdio) exposing ReconFlow's live tools & NYC Open Data preview.
+"""Read-only MCP server (stdio) exposing ReconFlow's live tools & multi-source previews.
 
 Run with an MCP client (Claude Desktop, Cursor, Copilot, etc.) via:
     uv run python mcp_server.py
@@ -17,7 +17,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 from app.core.ml_bridge import ensure_ml_on_path  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.nyc_open_data import preview_nyc_omo_records  # noqa: E402
+from app.services.sources import list_sources, preview_source  # noqa: E402
 
 # Keep MCP stdio JSON-RPC on stdout clean by sending Python/HTTP logs to stderr.
 for _handler in logging.getLogger().handlers:
@@ -37,7 +37,7 @@ server = MCPServer(
     "reconflow-assistant",
     instructions=(
         "Read-only MCP tools for ReconFlow invoice & payment reconciliation, "
-        "plus live preview of real NYC Open Data (HPD OMO) invoices."
+        "plus live previews across multiple real public government invoice/payment feeds."
     ),
 )
 
@@ -70,9 +70,24 @@ def search_docs(query: str, k: int = 3) -> dict[str, Any]:
     return toolbox.run("search_docs", {"query": query, "k": k})
 
 
-@server.tool(description="Fetch a live read-only preview of real NYC Open Data HPD OMO invoices & payment mismatches.")
+@server.tool(description="List all live public real-data connectors available in ReconFlow.")
+def list_data_sources() -> list[dict[str, str]]:
+    return list_sources()
+
+
+@server.tool(
+    description=(
+        "Fetch a live read-only preview of real public invoices/payments from one source: "
+        "nyc_hpd, montgomery_md, college_station_tx, or cook_county_il."
+    )
+)
+def preview_data_source(source: str = "nyc_hpd", limit: int = 10) -> dict[str, Any]:
+    return preview_source(source_id=source, limit=limit)
+
+
+@server.tool(description="Fetch a live read-only preview of real NYC Open Data HPD OMO invoices & mismatches.")
 def preview_nyc_invoices(limit: int = 10) -> dict[str, Any]:
-    return preview_nyc_omo_records(limit=limit)
+    return preview_source(source_id="nyc_hpd", limit=limit)
 
 
 if __name__ == "__main__":

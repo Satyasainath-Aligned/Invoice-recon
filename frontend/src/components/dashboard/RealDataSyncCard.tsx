@@ -7,6 +7,7 @@ import { ErrorBanner } from "../common/ErrorBanner";
 export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
   const { hasRole } = useAuth();
   const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [selectedSource, setSelectedSource] = useState<string>("all");
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -25,7 +26,7 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
     setSyncing(true);
     setError(null);
     try {
-      const updated = await syncApi.run();
+      const updated = await syncApi.run(selectedSource);
       setStatus(updated);
       onSynced?.();
     } catch (err) {
@@ -49,11 +50,11 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
 
   return (
     <div className="card">
-      <div className="card-header">
+      <div className="card-header" style={{ flexWrap: "wrap", gap: 10 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <h3 className="card-title">Live Data Feed</h3>
-            <span className="badge badge-slate mono">{status.source}</span>
+            <h3 className="card-title">Live Data Feeds</h3>
+            <span className="badge badge-slate mono">{status.available_sources.length} sources</span>
             <span className={`badge ${badgeTone} mono`}>
               {status.running || syncing
                 ? "Syncing..."
@@ -71,16 +72,47 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
         </div>
 
         {hasRole("clerk") && (
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            onClick={() => void handleSync()}
-            disabled={syncing || status.running}
-          >
-            <RefreshCw size={14} />
-            {syncing || status.running ? "Syncing..." : "Sync NYC Data"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <select
+              aria-label="Select data source"
+              value={selectedSource}
+              onChange={(e) => setSelectedSource(e.target.value)}
+              disabled={syncing || status.running}
+              style={{
+                padding: "6px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border-subtle)",
+                background: "var(--bg-canvas)",
+                color: "var(--text-primary)",
+                fontSize: 12.5,
+              }}
+            >
+              <option value="all">All ({status.available_sources.length} sources)</option>
+              {status.available_sources.map((src) => (
+                <option key={src.id} value={src.id}>
+                  {src.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => void handleSync()}
+              disabled={syncing || status.running}
+            >
+              <RefreshCw size={14} />
+              {syncing || status.running ? "Syncing..." : "Sync Data"}
+            </button>
+          </div>
         )}
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: status.last_summary || status.last_error ? 10 : 0 }}>
+        {status.available_sources.map((src) => (
+          <span key={src.id} className="badge badge-slate mono" title={src.description}>
+            {src.label} · {src.dataset}
+          </span>
+        ))}
       </div>
 
       {error !== null && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
@@ -91,8 +123,9 @@ export function RealDataSyncCard({ onSynced }: { onSynced?: () => void }) {
 
       {status.last_summary && (
         <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+          Sources: <span className="mono">{status.last_summary.sources.join(", ")}</span> ·{" "}
           <span className="mono">{status.last_summary.fetched_invoices}</span> invoices &{" "}
-          <span className="mono">{status.last_summary.fetched_payments}</span> payments fetched ({status.last_summary.trigger}) ·
+          <span className="mono">{status.last_summary.fetched_payments}</span> payments ({status.last_summary.trigger}) ·
           Run <span className="mono">#{status.last_summary.run_id}</span>:{" "}
           <span className="mono">{status.last_summary.matched_count}</span> matched,{" "}
           <span className="mono">{status.last_summary.exception_count}</span> exceptions.

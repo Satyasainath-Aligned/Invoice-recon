@@ -99,20 +99,24 @@ ReconFlow enforces Role-Based Access Control (**RBAC**) on **both** the UI (rest
 
 ## How Real Data Is Fetched & Synced Every Day
 
-Instead of relying only on fake sample rows, ReconFlow connects directly to **real, daily-updated public invoice & payment data** (no API key or login needed):
+Instead of relying only on fake sample rows, ReconFlow connects directly to **4 real, free, zero-key public government APIs** actively updated in 2026 via a pluggable connector registry (`backend/src/app/services/sources/`):
 
-- **Primary source:** [NYC Open Data — `emrz-5p35` (*Invoices for Open Market Order Charges*)](https://data.cityofnewyork.us/) — real contractor invoices with billed amount (`invoicebillamount`), actual payment amount (`invoicepayamount`), `paymentid`, status, and dates (including real exact matches and real short-payments).
-- **Enrichment source:** Companion dataset `mdbu-nrqn` — joined on `omonumber` to provide real work-type + borough counterparty labels (e.g., `7Afa - Brooklyn`, `Util - Bronx`, `Gc - Manhattan`).
+| Source ID | Dataset | What It Brings |
+| --- | --- | --- |
+| **`nyc_hpd`** | `data.cityofnewyork.us` · `emrz-5p35` + `mdbu-nrqn` | Daily contractor invoices & payments with genuine **short-pay mismatches** and work-type/borough labels |
+| **`montgomery_md`** | `data.montgomerycountymd.gov` · `vpf9-6irq` | County AP spending with invoice IDs, **PO numbers**, departments, payment statuses & real **unpaid/missing-payment** invoices |
+| **`college_station_tx`** | `data.cstx.gov` · `y2v6-fvti` | Municipal open checkbook with invoice numbers, checks, vendors & expense categories |
+| **`cook_county_il`** | `datacatalog.cookcountyil.gov` · `4h27-5s9x` | County check register including corporate vendors & multi-invoice batch check references |
 
 ### 3 Ways Data Enters ReconFlow
 
 | Method | How it works | When to use |
 | --- | --- | --- |
-| **1. Automatic Daily Sync (built-in)** | FastAPI `lifespan` runs a background daemon thread (`RealDataSyncService`) controlled by `.env`: `AUTO_SYNC_ENABLED=true`, `AUTO_SYNC_INTERVAL_HOURS=24`, `AUTO_SYNC_LIMIT=200`. | Runs automatically every 24h while the backend is running. Shared database — everyone sees the fresh data. |
-| **2. Manual `Sync NYC Data` Button** | `clerk` / `admin` clicks **Sync NYC Data** in the **Live Data Feed** card on `/dashboard` (`POST /api/v1/sync/run`). | Pull fresh data immediately and auto-refresh Dashboard KPIs, charts, and aging buckets. |
-| **3. CLI Sync / External Scheduler** | Run from `backend/`:<br>`uv run python scripts/sync_real_data.py --limit 500`<br>*(Add `--reset` to wipe old transactional rows while keeping user accounts & chat history.)* | First-time bulk load, or scheduling via Windows Task Scheduler / Linux `cron` / cloud CronJob in production. |
+| **1. Automatic Daily Sync (built-in)** | FastAPI `lifespan` runs a background daemon thread (`RealDataSyncService`) controlled by `.env`: `AUTO_SYNC_ENABLED=true`, `AUTO_SYNC_INTERVAL_HOURS=24`, `AUTO_SYNC_LIMIT=200`, `AUTO_SYNC_SOURCES=nyc_hpd,montgomery_md,college_station_tx,cook_county_il`. | Runs automatically every 24h while the backend is running. Shared database — everyone sees the fresh data. |
+| **2. Manual `Sync Data` Button** | `clerk` / `admin` selects **All (4 sources)** or any individual source in the **Live Data Feeds** card on `/dashboard` and clicks **Sync Data** (`POST /api/v1/sync/run`). | Pull fresh data immediately and auto-refresh Dashboard KPIs, charts, and aging buckets. |
+| **3. CLI Sync / External Scheduler** | Run from `backend/`:<br>`uv run python scripts/sync_real_data.py --source all --limit 150`<br>*(Use `--source montgomery_md` for one source, or add `--reset` to wipe old transactional rows while keeping user accounts & chat history.)* | First-time bulk load, or scheduling via Windows Task Scheduler / Linux `cron` / cloud CronJob in production. |
 
-*(Every sync is **idempotent** using deterministic IDs `INV-{paymentid}` / `P-{paymentid}`, flows through the real cleaning/contract/reconciliation pipeline, and writes a `sync_real_data` entry to the **Compliance Audit Log**.)*
+*(Every sync is **idempotent** using collision-free per-source IDs, flows through the real cleaning/contract/reconciliation pipeline, and writes a `sync_real_data` entry to the **Compliance Audit Log**.)*
 
 ### Manual Batch Upload (`Upload CSV` in the top bar)
 Real companies also receive spreadsheets/exports from ERPs or banks without APIs. Clicking **Upload CSV** (`clerk`/`admin`) accepts **CSV or JSON**:
@@ -182,13 +186,15 @@ cd backend
 uv run python mcp_server.py
 ```
 
-### Exposed MCP Tools (6 total)
+### Exposed MCP Tools (8 total)
 - `count_invoices_by_status(status)` — live counts by `open`, `matched`, or `exception`
 - `get_invoice(invoice_id)` — single invoice lookup (e.g., `INV-2538661`)
 - `list_open_exceptions(category?, limit?)` — active reconciliation exceptions
 - `dashboard_summary()` — live KPIs, match rate, and open exposure
 - `search_docs(query, k?)` — hybrid RAG over `docs/`
-- `preview_nyc_invoices(limit?)` — live read-only preview from NYC Open Data (`emrz-5p35` + `mdbu-nrqn`)
+- `list_data_sources()` — lists all 4 live external public connectors
+- `preview_data_source(source, limit?)` — live read-only preview of any source (`nyc_hpd`, `montgomery_md`, `college_station_tx`, `cook_county_il`)
+- `preview_nyc_invoices(limit?)` — live read-only preview of NYC Open Data (`emrz-5p35` + `mdbu-nrqn`)
 
 *(Logs are redirected to `stderr` so `stdio` JSON-RPC on `stdout` stays clean. Note: MCP is an on-demand interface for AI clients — scheduled daily DB updates are handled by `RealDataSyncService` / `sync_real_data.py`.)*
 
