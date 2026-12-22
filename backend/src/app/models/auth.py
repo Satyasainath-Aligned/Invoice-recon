@@ -78,3 +78,8 @@ class StatusUpdateIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     is_active: bool
+
+class AdminCreateUserIn(RegisterIn):
+    """Admin request to create an employee with an explicit role."""
+
+    role: RoleName
