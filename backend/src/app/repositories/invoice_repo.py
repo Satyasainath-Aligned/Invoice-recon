@@ -152,6 +152,17 @@ class InvoiceRepository:
             conn.execute(stmt, db_rows)
         return len(rows)
 
+    def latest_due_date_for_notes_prefix(self, prefix: str) -> str | None:
+        """Newest `due_date` (ISO string) among invoices whose notes start with `prefix`."""
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        with self.engine.connect() as conn:
+            value = conn.execute(
+                select(func.max(invoices.c.due_date)).where(invoices.c.notes.like(f"{escaped}%", escape="\\"))
+            ).scalar_one_or_none()
+        if value is None:
+            return None
+        return value.isoformat() if isinstance(value, date) else str(value)[:10]
+
     def count(self) -> int:
         with self.engine.connect() as conn:
             return int(conn.execute(select(func.count()).select_from(invoices)).scalar_one())

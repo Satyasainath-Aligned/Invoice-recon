@@ -35,6 +35,7 @@ class SyncSummaryOut(BaseModel):
     run_id: int
     matched_count: int
     exception_count: int
+    since: str | None = None
 
 
 class SyncStatusOut(BaseModel):
@@ -50,6 +51,8 @@ class SyncStatusOut(BaseModel):
     last_summary: SyncSummaryOut | None
     last_error: str | None
     next_run_at: str | None
+    consecutive_failures: int = 0
+    synced_through: str | None = None
 
 
 @router.get("/status", response_model=SyncStatusOut, dependencies=VIEWER)
