@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -25,10 +25,8 @@ IGNORED_EXCEPTION_CATEGORIES = ("reference_format",)
 
 BASE_NUMERIC = [
     "amount",
-    "lines",
+    "line_count",
     "has_po",
-    "vendor_past_exceptions",
-    "vendor_recent_exception_rate",
     "days_to_due",
 ]
 DERIVED_FEATURES = ["amount_per_line", "due_soon"]
@@ -47,30 +45,49 @@ def _to_float_or_none(value: Any) -> float | None:
     return num if math.isfinite(num) else None
 
 
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
 def add_features_row(record: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of one invoice record with derived pre-match features.
 
-    Safe for missing optional columns (`lines`, `has_po`, `origin`, `days_to_due`)
-    and guards against division by zero (`lines == 0` -> `None`, never `inf`).
+    Safe for missing optional columns and guards against division by zero.
     """
     out = dict(record)
-    amount = _to_float_or_none(out.get("amount"))
-    lines = _to_float_or_none(out.get("lines"))
-    days_to_due = _to_float_or_none(out.get("days_to_due"))
+    if out.get("line_count") is None and out.get("lines") is not None:
+        out["line_count"] = out["lines"]
+    if out.get("has_po") is None and out.get("po_number") not in (None, ""):
+        out["has_po"] = 1
+    if out.get("vendor") is None:
+        out["vendor"] = "unknown"
+    if out.get("origin") is None:
+        out["origin"] = "unknown"
+    out["vendor"] = str(out["vendor"])
+    out["origin"] = str(out["origin"])
+    out.setdefault("vendor_recent_exception_rate", None)
+    for column in BASE_NUMERIC:
+        out[column] = _to_float_or_none(out.get(column))
 
-    if amount is not None and lines is not None and lines > 0:
-        out["amount_per_line"] = amount / lines
+    if out["amount"] is not None and out["line_count"] is not None and out["line_count"] > 0:
+        out["amount_per_line"] = out["amount"] / out["line_count"]
     else:
         out["amount_per_line"] = None
 
-    if days_to_due is not None:
-        out["due_soon"] = 1 if days_to_due <= 7 else 0
+    if out["days_to_due"] is not None:
+        out["due_soon"] = 1 if out["days_to_due"] <= 7 else 0
     else:
         out["due_soon"] = None
 
-    out.setdefault("vendor", "unknown")
-    out.setdefault("origin", "unknown")
-    out.setdefault("vendor_recent_exception_rate", None)
     return out
 
 
@@ -78,35 +95,34 @@ def add_features(df):
     """DataFrame wrapper over the exact same feature logic (never mutates input)."""
     import pandas as pd
 
-    out = df.copy()
-    for col in BASE_NUMERIC:
-        if col not in out.columns:
-            out[col] = float("nan")
-    for col in CATEGORICAL:
-        if col not in out.columns:
-            out[col] = "unknown"
+    if df.empty:
+        out = df.copy()
+        for column in BASE_NUMERIC + DERIVED_FEATURES:
+            if column not in out:
+                out[column] = pd.Series(index=out.index, dtype="float64")
+        for column in CATEGORICAL:
+            if column not in out:
+                out[column] = pd.Series(index=out.index, dtype="object")
+        return out
 
-    lines = pd.to_numeric(out["lines"], errors="coerce")
-    amount = pd.to_numeric(out["amount"], errors="coerce")
-    days_to_due = pd.to_numeric(out["days_to_due"], errors="coerce")
-
-    amount = amount.replace([float("inf"), float("-inf")], float("nan"))
-    lines = lines.replace([float("inf"), float("-inf")], float("nan"))
-    days_to_due = days_to_due.replace([float("inf"), float("-inf")], float("nan"))
-
-    out["amount_per_line"] = amount.where(lines > 0).div(lines.where(lines > 0))
-    out["due_soon"] = days_to_due.le(7).astype(float).where(days_to_due.notna())
-    out["vendor"] = out["vendor"].fillna("unknown").astype(str)
-    out["origin"] = out["origin"].fillna("unknown").astype(str)
+    records = [add_features_row(row) for row in df.to_dict(orient="records")]
+    out = pd.DataFrame(records, index=df.index)
+    for column in BASE_NUMERIC + DERIVED_FEATURES:
+        out[column] = pd.to_numeric(out[column], errors="coerce")
     return out
 
 
-def extract_training_rows(engine: Engine) -> list[dict[str, Any]]:
-    """Read labeled pre-match rows from the app database with point-in-time history.
+def extract_training_rows(
+    engine: Engine,
+    target_mode: Literal["any", "high_impact"] = "any",
+) -> list[dict[str, Any]]:
+    """Read pre-match features and derive the requested exception label from outcomes.
 
-    Excludes post-outcome leaks (`invoices.status`, `invoices.updated_at`, `notes`,
-    `exceptions.*`, `reconciliation_matches.*`, `payments.*`).
+    Outcome tables are used only for the target. Feature values come only from
+    invoice receipt-time columns and earlier vendor outcomes.
     """
+    if target_mode not in ("any", "high_impact"):
+        raise ValueError(f"Unsupported target mode: {target_mode}")
     with engine.connect() as conn:
         raw = conn.execute(
             text(
@@ -116,52 +132,84 @@ def extract_training_rows(engine: Engine) -> list[dict[str, Any]]:
                     v.name AS vendor,
                     i.amount,
                     i.due_date,
+                    i.received_on,
                     i.created_at,
+                    i.po_number,
+                    i.has_po,
+                    i.line_count,
+                    i.origin,
                     CASE WHEN EXISTS (
                         SELECT 1
                         FROM exceptions e
                         WHERE e.invoice_id = i.invoice_id
-                          AND e.category != 'reference_format'
+                          AND (
+                            (:target_mode = 'any' AND e.category != 'reference_format')
+                            OR (:target_mode = 'high_impact' AND e.severity = 'high')
+                          )
                     ) THEN 1 ELSE 0 END AS became_exception
                 FROM invoices i
                 JOIN vendors v ON v.vendor_id = i.vendor_id
-                ORDER BY i.due_date ASC, i.invoice_id ASC
+                ORDER BY i.invoice_id ASC
                 """
-            )
+            ),
+            {"target_mode": target_mode},
         ).mappings().all()
 
     rows: list[dict[str, Any]] = []
     prior_exc: defaultdict[str, int] = defaultdict(int)
     recent_outcomes: defaultdict[str, deque[int]] = defaultdict(lambda: deque(maxlen=ROLLING_WINDOW))
     for rec in raw:
-        due = rec["due_date"]
-        created = rec["created_at"]
-        due_str = due.isoformat() if isinstance(due, date) else str(due)[:10]
-        created_str = str(created)[:10] if created is not None else due_str
-        try:
-            days_to_due = (date.fromisoformat(due_str) - date.fromisoformat(created_str)).days
-        except ValueError:
-            days_to_due = None
-
-        history = recent_outcomes[rec["vendor"]]
-        recent_rate = (sum(history) / len(history)) if history else 0.0
+        due_date = _as_date(rec["due_date"])
+        received_on = _as_date(rec["received_on"])
+        event_date = next(
+            (
+                parsed
+                for parsed in (
+                    received_on,
+                    _as_date(rec["created_at"]),
+                    due_date,
+                )
+                if parsed is not None
+            ),
+            None,
+        )
 
         row = {
             "invoice_id": rec["invoice_id"],
-            "event_date": due_str,
+            "event_date": event_date.isoformat() if event_date else "9999-12-31",
+            "received_on": received_on.isoformat() if received_on else None,
             "vendor": rec["vendor"],
-            "origin": "unknown",
-            "amount": float(rec["amount"]),
-            "lines": None,
-            "has_po": None,
-            "vendor_past_exceptions": prior_exc[rec["vendor"]],
-            "vendor_recent_exception_rate": round(recent_rate, 4),
-            "days_to_due": days_to_due,
+            "origin": rec["origin"] or "unknown",
+            "amount": float(rec["amount"]) if rec["amount"] is not None else None,
+            "po_number": rec["po_number"],
+            "line_count": rec["line_count"],
+            "has_po": (
+                int(bool(rec["has_po"]))
+                if rec["has_po"] is not None
+                else (int(bool(str(rec["po_number"]).strip())) if rec["po_number"] is not None else None)
+            ),
+            "vendor_past_exceptions": 0,
+            "vendor_recent_exception_rate": 0.0,
+            "days_to_due": (due_date - event_date).days if due_date and event_date else None,
             "became_exception": int(rec["became_exception"]),
         }
         rows.append(row)
-        # Strictly point-in-time: update vendor history only AFTER recording this invoice.
-        history.append(row["became_exception"])
-        if row["became_exception"] == 1:
-            prior_exc[rec["vendor"]] += 1
+
+    rows.sort(key=lambda row: (row["event_date"], row["invoice_id"]))
+    by_event_date: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_event_date[row["event_date"]].append(row)
+    for event_date in sorted(by_event_date):
+        day_rows = by_event_date[event_date]
+        for row in day_rows:
+            history = recent_outcomes[row["vendor"]]
+            row["vendor_past_exceptions"] = prior_exc[row["vendor"]]
+            row["vendor_recent_exception_rate"] = (
+                round(sum(history) / len(history), 4) if history else 0.0
+            )
+        # Do not let same-day outcomes leak into another invoice's pre-match features.
+        for row in day_rows:
+            recent_outcomes[row["vendor"]].append(row["became_exception"])
+            if row["became_exception"] == 1:
+                prior_exc[row["vendor"]] += 1
     return rows

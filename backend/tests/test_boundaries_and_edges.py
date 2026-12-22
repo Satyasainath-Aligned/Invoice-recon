@@ -48,7 +48,12 @@ def test_extract_training_rows_excludes_reference_format_and_rolls_window(db_eng
         inv0 = "INV-001"
         conn.execute(
             invoices_table.insert().values(
-                invoice_id=inv0, vendor_id=vid, amount=100.0, due_date=start, status="exception"
+                invoice_id=inv0,
+                vendor_id=vid,
+                amount=100.0,
+                due_date=start,
+                received_on=start,
+                status="exception",
             )
         )
         conn.execute(
@@ -66,6 +71,7 @@ def test_extract_training_rows_excludes_reference_format_and_rolls_window(db_eng
                     vendor_id=vid,
                     amount=200.0,
                     due_date=start + timedelta(days=i),
+                    received_on=start + timedelta(days=i),
                     status="exception",
                 )
             )
@@ -84,6 +90,7 @@ def test_extract_training_rows_excludes_reference_format_and_rolls_window(db_eng
                     vendor_id=vid,
                     amount=200.0,
                     due_date=start + timedelta(days=i),
+                    received_on=start + timedelta(days=i),
                     status="matched",
                 )
             )

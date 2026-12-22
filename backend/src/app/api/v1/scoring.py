@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.ml_bridge import ensure_ml_on_path
 from app.core.security import require_role
@@ -21,12 +21,22 @@ class ScoreIn(BaseModel):
 
     vendor: str = Field(min_length=1, max_length=100)
     amount: float = Field(ge=0)
-    lines: int | None = Field(default=None, ge=1)
+    line_count: int | None = Field(default=None, ge=1)
+    lines: int | None = Field(default=None, ge=1, exclude=True)
     has_po: int | None = Field(default=None, ge=0, le=1)
     vendor_past_exceptions: int = Field(default=0, ge=0)
     vendor_recent_exception_rate: float | None = Field(default=None, ge=0, le=1)
     days_to_due: int | None = None
     origin: str = Field(default="unknown", min_length=1, max_length=50)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_lines(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            value = dict(value)
+            if value.get("line_count") is None and value.get("lines") is not None:
+                value["line_count"] = value["lines"]
+        return value
 
 
 class ScoreOut(BaseModel):
@@ -46,6 +56,8 @@ class ModelStatusOut(BaseModel):
     trained_at: str | None
     calibrated: bool
     score_warning: str | None
+    target_mode: str | None = None
+    evaluation_summary: dict[str, Any] | None = None
 
 
 @router.get("/score/status", response_model=ModelStatusOut, dependencies=VIEWER)

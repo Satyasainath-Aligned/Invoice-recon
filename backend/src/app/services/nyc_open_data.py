@@ -132,6 +132,11 @@ def fetch_nyc_omo_records(
                 "vendor": vendor[:100],
                 "amount": bill_amount,
                 "due_date": inv_date,
+                "received_on": inv_date,
+                "origin": "nyc_hpd",
+                "po_number": None,
+                "has_po": None,
+                "line_count": None,
                 "status": "open",
                 "notes": f"NYC HPD OMO {omo} | key={unique_key} | src_status={raw_status}",
             }

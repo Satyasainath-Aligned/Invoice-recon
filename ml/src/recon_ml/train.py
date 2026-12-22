@@ -6,11 +6,12 @@ Run from `invoice-reconciliation-app/ml`:
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import create_engine
 
@@ -61,23 +62,62 @@ def train_and_promote(
     min_rows: int = 200,
     min_positives: int = 20,
     threshold: float = 0.5,
+    target_mode: Literal["any", "high_impact"] = "any",
 ) -> dict[str, Any]:
     """Train on the live DB, evaluate chronologically, and atomically swap only if gated."""
+    if not 0 <= threshold <= 1:
+        raise ValueError("threshold must be between 0 and 1.")
+    if min_rows < 1 or min_positives < 1:
+        raise ValueError("min_rows and min_positives must be positive integers.")
     engine = _get_engine(database_url)
     try:
-        rows = extract_training_rows(engine)
+        rows = extract_training_rows(engine, target_mode=target_mode)
     finally:
         engine.dispose()
 
     readiness = check_data_readiness(rows, min_rows=min_rows, min_positives=min_positives)
+    positives = readiness["positives"]
+    report: dict[str, Any] = {
+        "target_mode": target_mode,
+        "label": LABEL,
+        "data": {
+            "rows": readiness["rows"],
+            "positives": positives,
+            "positive_rate": round(positives / readiness["rows"], 4) if readiness["rows"] else 0.0,
+        },
+        "readiness": readiness,
+        "split": None,
+        "split_summary": None,
+        "validation": None,
+        "evaluation": None,
+        "gate": {
+            "verdict": "BLOCKED",
+            "stage": "data_readiness",
+            "reasons": readiness["reasons"],
+        },
+    }
     if not readiness["ready"]:
-        return {"promoted": False, "stage": "data_readiness", "readiness": readiness}
+        return {"promoted": False, **report}
 
     import joblib
     import pandas as pd
 
     df = pd.DataFrame(rows)
     train, valid, holdout, cutoffs = dynamic_three_way_split(df)
+    report["split_summary"] = {
+        "train": {
+            "rows": int(len(train)),
+            "positives": int(train[LABEL].sum()),
+        },
+        "validation": {
+            "rows": int(len(valid)),
+            "positives": int(valid[LABEL].sum()),
+        },
+        "holdout": {
+            "rows": int(len(holdout)),
+            "positives": int(holdout[LABEL].sum()),
+        },
+    }
     rule_valid = scores(valid[LABEL], rule_baseline(valid))
     board, fitted = leaderboard(train, valid, threshold=threshold)
 
@@ -93,38 +133,74 @@ def train_and_promote(
             rec["model"],
             params,
             metrics,
-            {"features": ",".join(FEATURE_COLUMNS), **cutoffs},
+            {"features": ",".join(FEATURE_COLUMNS), "target_mode": target_mode, **cutoffs},
         )
+
+    report["split"] = cutoffs
+    report["validation"] = {
+        "rows": int(len(valid)),
+        "positives": int(valid[LABEL].sum()),
+        "leaderboard": board.to_dict("records"),
+        "rule_baseline": {
+            "precision": rule_valid["precision"],
+            "recall": rule_valid["recall"],
+        },
+    }
 
     champ_name = pick_champion(board, rule_valid["recall"])
     if champ_name is None:
-        return {
-            "promoted": False,
+        diagnostic_name = next(
+            (str(name) for name in board["model"].tolist() if name != "always_majority"),
+            None,
+        )
+        if diagnostic_name is not None:
+            dev = pd.concat([train, valid], ignore_index=True)
+            _, report["evaluation"] = evaluate_holdout(
+                fitted[diagnostic_name], dev, holdout, threshold=threshold
+            )
+        report["gate"] = {
+            "verdict": "BLOCKED",
             "stage": "validation_vs_rule",
-            "rule_on_validation": {"precision": rule_valid["precision"], "recall": rule_valid["recall"]},
-            "leaderboard": board.to_dict("records"),
+            "reasons": [
+                "No non-baseline candidate met the rule baseline recall on validation data."
+            ],
         }
+        report["champion_candidate"] = diagnostic_name
+        return {"promoted": False, **report}
 
     dev = pd.concat([train, valid], ignore_index=True)
     final_model, eval_report = evaluate_holdout(fitted[champ_name], dev, holdout, threshold=threshold)
     passed, gate_reasons = passes_promotion_gate(eval_report)
+    report["evaluation"] = eval_report
+    report["champion_candidate"] = champ_name
     if not passed:
-        return {
-            "promoted": False,
+        report["gate"] = {
+            "verdict": "BLOCKED",
             "stage": "promotion_gate",
-            "champion_candidate": champ_name,
             "reasons": gate_reasons,
-            "evaluation": eval_report,
         }
+        return {"promoted": False, **report}
 
     models_dir.mkdir(parents=True, exist_ok=True)
     tmp_model = models_dir / "final.joblib.tmp"
     joblib.dump(final_model, tmp_model)
     os.replace(tmp_model, models_dir / "final.joblib")
 
+    holdout = eval_report["holdout"]
+    evaluation_summary = {
+        "holdout_avg_precision": holdout["model"]["avg_precision"],
+        "holdout_precision": holdout["model"]["precision"],
+        "holdout_recall": holdout["model"]["recall"],
+        "rule_avg_precision": holdout["rule"]["avg_precision"],
+        "rule_precision": holdout["rule"]["precision"],
+        "rule_recall": holdout["rule"]["recall"],
+        "brier": eval_report["brier"],
+        "calibrated": eval_report["calibrated"],
+    }
     card = {
         "champion": champ_name,
         "label": LABEL,
+        "target_mode": target_mode,
         "features": FEATURE_COLUMNS,
         "threshold": threshold,
         "trained_at": datetime.now(timezone.utc).isoformat(),
@@ -133,12 +209,32 @@ def train_and_promote(
         "positives": readiness["positives"],
         "calibrated": eval_report["calibrated"],
         "score_warning": eval_report["score_warning"],
+        "evaluation_summary": evaluation_summary,
         "mlflow_run_id": run_ids.get(champ_name),
     }
     _atomic_write_bytes(models_dir / "champion.json", json.dumps(card, indent=2).encode("utf-8"))
-    _atomic_write_bytes(models_dir / "evaluation.json", json.dumps(eval_report, indent=2).encode("utf-8"))
-    return {"promoted": True, "card": card, "evaluation": eval_report}
+    report["gate"] = {"verdict": "PROMOTED", "stage": "promotion_gate", "reasons": []}
+    report["card"] = card
+    _atomic_write_bytes(models_dir / "evaluation.json", json.dumps(report, indent=2).encode("utf-8"))
+    return {"promoted": True, **report}
+
+
+def main(argv: list[str] | None = None) -> dict[str, Any]:
+    parser = argparse.ArgumentParser(description="Train, evaluate, and gate the exception-risk model.")
+    parser.add_argument("--target", choices=("any", "high_impact"), default="any")
+    parser.add_argument("--min-rows", type=int, default=200)
+    parser.add_argument("--min-positives", type=int, default=20)
+    parser.add_argument("--threshold", type=float, default=0.5)
+    args = parser.parse_args(argv)
+    report = train_and_promote(
+        target_mode=args.target,
+        min_rows=args.min_rows,
+        min_positives=args.min_positives,
+        threshold=args.threshold,
+    )
+    print(json.dumps(report, indent=2, default=str))
+    return report
 
 
 if __name__ == "__main__":
-    print(json.dumps(train_and_promote(), indent=2))
+    main()
