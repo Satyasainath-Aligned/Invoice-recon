@@ -70,3 +70,11 @@ def test_register_is_viewer_only(client):
     assert client.post("/api/v1/auth/register", json={**NEW_USER, "role": "admin"}).status_code == 422
     res = client.post("/api/v1/auth/register", json=NEW_USER)
     assert res.json()["role"] == "viewer"
+
+def test_briefing_matches_dashboard(client):
+    assert client.get("/api/v1/briefing/daily").status_code == 401
+    headers = auth(client, "viewer")
+    res = client.get("/api/v1/briefing/daily", headers=headers)
+    assert res.status_code == 200
+    summary = client.get("/api/v1/dashboard/summary", headers=headers).json()
+    assert f"Total invoices: {summary['total_invoices']}" in res.json()["highlights"]
