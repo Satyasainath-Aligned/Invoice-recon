@@ -1,6 +1,7 @@
 # Environment & secrets
 .env
 .env.local
+secrets/
 
 # Python
 __pycache__/
@@ -14,6 +15,7 @@ backend/.pytest_cache/
 # Local databases & generated data
 database/db/*.db
 database/db/*.db-journal
+logs/
 backend/data/raw/*
 backend/data/stage/*
 backend/data/quarantine/*

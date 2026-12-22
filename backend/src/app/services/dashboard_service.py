@@ -1,4 +1,5 @@
 """Dashboard KPI, chart aggregation, and activity feed service."""
+from datetime import date
 from typing import Any
 
 from app.repositories.audit_repo import AuditRepository
@@ -17,6 +18,9 @@ class DashboardService:
 
     def get_charts(self) -> dict[str, Any]:
         return self.recon_repo.dashboard_charts()
+
+    def get_aging(self, as_of: date | None = None) -> dict[str, Any]:
+        return self.recon_repo.dashboard_aging(as_of=as_of)
 
     def get_recent_activity(self, limit: int = 20) -> list[dict[str, Any]]:
         return self.audit_repo.list_recent(limit=limit, offset=0)

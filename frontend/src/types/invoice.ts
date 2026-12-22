@@ -30,6 +30,7 @@ export interface InvoiceUpdatePayload {
 export interface VendorSummary {
   vendor_id: number;
   name: string;
+  do_not_contact?: boolean;
   invoice_count: number;
   total_amount: number;
   open_count: number;

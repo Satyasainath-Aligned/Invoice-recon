@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Bot,
   Building2,
   FileText,
   FileWarning,
@@ -16,6 +17,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { dashboardApi } from "../../api/dashboardApi";
 import { reconciliationApi } from "../../api/reconciliationApi";
 import { useAuth } from "../../context/AuthContext";
+import { AssistantDrawer } from "../assistant/AssistantDrawer";
 import { PaymentUploadModal } from "../payments/PaymentUploadModal";
 
 const PAGE_HEADERS: Record<string, { title: string; subtitle: string }> = {
@@ -68,6 +70,7 @@ export function AppLayout({
   const [pendingQuarantine, setPendingQuarantine] = useState<number>(0);
   const [runningRecon, setRunningRecon] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [showAssistant, setShowAssistant] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const loadCounts = () => {
@@ -216,18 +219,24 @@ export function AppLayout({
             <h1 className="topbar-title">{header.title}</h1>
             <span className="topbar-subtitle">{header.subtitle}</span>
           </div>
-          {hasRole("clerk") && (
-            <div className="topbar-actions">
-              <button className="btn btn-outline" onClick={() => setShowUploadModal(true)}>
-                <Upload size={15} />
-                Upload CSV
-              </button>
-              <button className="btn btn-primary" disabled={runningRecon} onClick={handleRunRecon}>
-                <Play size={14} />
-                {runningRecon ? "Running..." : "Run Reconciliation"}
-              </button>
-            </div>
-          )}
+          <div className="topbar-actions">
+            <button className="btn btn-outline" onClick={() => setShowAssistant(true)}>
+              <Bot size={15} />
+              Ask AI
+            </button>
+            {hasRole("clerk") && (
+              <>
+                <button className="btn btn-outline" onClick={() => setShowUploadModal(true)}>
+                  <Upload size={15} />
+                  Upload CSV
+                </button>
+                <button className="btn btn-primary" disabled={runningRecon} onClick={handleRunRecon}>
+                  <Play size={14} />
+                  {runningRecon ? "Running..." : "Run Reconciliation"}
+                </button>
+              </>
+            )}
+          </div>
         </header>
 
         <main className="page-content">
@@ -253,6 +262,8 @@ export function AppLayout({
           }}
         />
       )}
+
+      {showAssistant && <AssistantDrawer onClose={() => setShowAssistant(false)} />}
     </div>
   );
 }

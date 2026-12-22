@@ -56,4 +56,11 @@ export const invoicesApi = {
   listVendors(): Promise<VendorSummary[]> {
     return apiRequest<VendorSummary[]>("/api/v1/vendors");
   },
+
+  updateVendor(vendorId: number, doNotContact: boolean): Promise<VendorSummary> {
+    return apiRequest<VendorSummary>(`/api/v1/vendors/${vendorId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ do_not_contact: doNotContact }),
+    });
+  },
 };

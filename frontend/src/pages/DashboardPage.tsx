@@ -4,11 +4,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { dashboardApi } from "../api/dashboardApi";
 import { ErrorBanner } from "../components/common/ErrorBanner";
 import { StatusBadge } from "../components/common/StatusBadge";
+import { AgingBucketsCard } from "../components/dashboard/AgingBucketsCard";
 import { ExceptionBreakdownChart } from "../components/dashboard/ExceptionBreakdownChart";
 import { KpiCard } from "../components/dashboard/KpiCard";
+import { RealDataSyncCard } from "../components/dashboard/RealDataSyncCard";
 import { RecentActivityFeed } from "../components/dashboard/RecentActivityFeed";
 import { ReconciliationChart } from "../components/dashboard/ReconciliationChart";
-import { AuditLogItem, DashboardCharts, DashboardSummary } from "../types/dashboard";
+import { AuditLogItem, DashboardAging, DashboardCharts, DashboardSummary } from "../types/dashboard";
 
 function fmtMoney(val: number): string {
   return `$${val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -18,22 +20,26 @@ export function DashboardPage({ refreshKey = 0 }: { refreshKey?: number }) {
   const navigate = useNavigate();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [charts, setCharts] = useState<DashboardCharts | null>(null);
+  const [aging, setAging] = useState<DashboardAging | null>(null);
   const [activity, setActivity] = useState<AuditLogItem[]>([]);
+  const [localRefresh, setLocalRefresh] = useState(0);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     Promise.all([
       dashboardApi.summary(),
       dashboardApi.charts(),
+      dashboardApi.aging(),
       dashboardApi.recentActivity(6),
     ])
-      .then(([s, c, a]) => {
+      .then(([s, c, ag, a]) => {
         setSummary(s);
         setCharts(c);
+        setAging(ag);
         setActivity(a);
       })
       .catch(setError);
-  }, [refreshKey]);
+  }, [refreshKey, localRefresh]);
 
   if (error) {
     return <ErrorBanner error={error} onDismiss={() => setError(null)} />;
@@ -93,6 +99,12 @@ export function DashboardPage({ refreshKey = 0 }: { refreshKey?: number }) {
         />
         <ExceptionBreakdownChart items={charts.exception_category_breakdown} />
       </div>
+
+      {/* Live Unpaid Aging Buckets (CR-24) */}
+      {aging && <AgingBucketsCard aging={aging} />}
+
+      {/* Live External Real-Data Feed & Daily Auto-Sync */}
+      <RealDataSyncCard onSynced={() => setLocalRefresh((n) => n + 1)} />
 
       {/* Bottom Row: Top Vendors + Last Run / Activity */}
       <div className="grid-dashboard-bottom">

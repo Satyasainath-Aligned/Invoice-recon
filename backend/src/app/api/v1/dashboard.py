@@ -1,10 +1,11 @@
 """Executive dashboard KPI, chart, activity feed, and audit log endpoints."""
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.security import require_role
-from app.models.reconciliation import AuditLogOut, DashboardChartsOut, DashboardSummaryOut
+from app.models.reconciliation import AuditLogOut, DashboardAgingOut, DashboardChartsOut, DashboardSummaryOut
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 VIEWER = [Depends(require_role("viewer"))]
@@ -21,6 +22,15 @@ def dashboard_summary(request: Request) -> dict[str, Any]:
 def dashboard_charts(request: Request) -> dict[str, Any]:
     """Return status, exception category, and top vendor chart series."""
     return request.app.state.dashboard_service.get_charts()
+
+
+@router.get("/aging", response_model=DashboardAgingOut, dependencies=VIEWER)
+def dashboard_aging(
+    request: Request,
+    as_of: date | None = Query(default=None, description="Reference date (YYYY-MM-DD); defaults to today"),
+) -> dict[str, Any]:
+    """Return live unpaid-invoice aging buckets (not yet, 0-30, 31-60, 61-90, 91-120, 120+)."""
+    return request.app.state.dashboard_service.get_aging(as_of=as_of)
 
 
 @router.get("/recent-activity", response_model=list[AuditLogOut], dependencies=VIEWER)

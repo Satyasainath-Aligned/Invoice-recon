@@ -111,17 +111,25 @@ class OpenAICompatibleLLM:
             raise RuntimeError("Set LLM_MODEL in .env for LLM_PROVIDER=openai")
         self.client = OpenAI(
             base_url=base_url or None,
-            api_key=os.environ.get("OPENAI_API_KEY") or "not-needed-locally",
+            api_key=(
+                os.environ.get("OPENAI_API_KEY")
+                or os.environ.get("GROQ_API_KEY")
+                or os.environ.get("GEMINI_API_KEY")
+                or "not-needed-locally"
+            ),
         )
         self.name = model
 
     def complete(self, system: str, user: str, temperature: float = 0.0, max_tokens: int = 600) -> Reply:
-        r = self.client.chat.completions.create(
-            model=self.name,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        )
+        kwargs: dict = {
+            "model": self.name,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        if "json" in system.lower():
+            kwargs["response_format"] = {"type": "json_object"}
+        r = self.client.chat.completions.create(**kwargs)
         usage = r.usage
         return Reply(
             r.choices[0].message.content or "",

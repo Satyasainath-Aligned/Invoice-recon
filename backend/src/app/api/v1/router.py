@@ -10,6 +10,7 @@ from app.api.v1.payments import router as payments_router
 from app.api.v1.pipeline import router as pipeline_router
 from app.api.v1.reconciliation import router as reconciliation_router
 from app.api.v1.scoring import router as scoring_router
+from app.api.v1.sync import router as sync_router
 from app.api.v1.vendors import router as vendors_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -23,3 +24,4 @@ api_router.include_router(reconciliation_router)
 api_router.include_router(exceptions_router)
 api_router.include_router(dashboard_router)
 api_router.include_router(assistant_router)
+api_router.include_router(sync_router)

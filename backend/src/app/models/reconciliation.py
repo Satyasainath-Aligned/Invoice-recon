@@ -134,6 +134,25 @@ class DashboardChartsOut(BaseModel):
     top_vendors: list[dict]
 
 
+class AgingBucketOut(BaseModel):
+    """One unpaid-invoice aging bucket."""
+
+    label: str
+    count: int
+    amount: float
+    invoice_ids: list[str]
+
+
+class DashboardAgingOut(BaseModel):
+    """Live unpaid-invoice aging report (CR-24 buckets)."""
+
+    as_of: str
+    total_unpaid_count: int
+    total_unpaid_amount: float
+    over_90_count: int
+    buckets: list[AgingBucketOut]
+
+
 class AuditLogOut(BaseModel):
     """Immutable audit log entry."""
 

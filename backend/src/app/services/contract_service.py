@@ -15,7 +15,7 @@ class InvoiceContractRow(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    invoice_id: str = Field(pattern=r"^INV-\d{3,6}$")
+    invoice_id: str = Field(pattern=r"^INV-\d{3,10}$")
     vendor: str = Field(min_length=1, max_length=100)
     amount: float = Field(ge=0, allow_inf_nan=False)
     due_date: date

@@ -2,15 +2,32 @@ import { useEffect, useState } from "react";
 import { invoicesApi } from "../api/invoicesApi";
 import { Column, DataTable } from "../components/common/DataTable";
 import { ErrorBanner } from "../components/common/ErrorBanner";
+import { useAuth } from "../context/AuthContext";
 import { VendorSummary } from "../types/invoice";
 
 export function VendorsPage({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { hasRole } = useAuth();
+  const canEdit = hasRole("clerk");
   const [vendors, setVendors] = useState<VendorSummary[]>([]);
+  const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     invoicesApi.listVendors().then(setVendors).catch(setError);
   }, [refreshKey]);
+
+  const handleToggleDnc = async (vendor: VendorSummary) => {
+    setBusyId(vendor.vendor_id);
+    setError(null);
+    try {
+      const updated = await invoicesApi.updateVendor(vendor.vendor_id, !vendor.do_not_contact);
+      setVendors((prev) => prev.map((v) => (v.vendor_id === updated.vendor_id ? updated : v)));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const columns: Column<VendorSummary>[] = [
     {
@@ -69,6 +86,30 @@ export function VendorsPage({ refreshKey = 0 }: { refreshKey?: number }) {
               {pct}%
             </span>
           </div>
+        );
+      },
+    },
+    {
+      key: "do_not_contact",
+      header: "Contact Policy",
+      render: (v) => {
+        const suppressed = Boolean(v.do_not_contact);
+        if (!canEdit) {
+          return (
+            <span className={`badge ${suppressed ? "badge-high" : "badge-slate"}`}>
+              {suppressed ? "Do Not Contact" : "Allowed"}
+            </span>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className={`btn btn-sm ${suppressed ? "btn-primary" : "btn-outline"}`}
+            disabled={busyId === v.vendor_id}
+            onClick={() => void handleToggleDnc(v)}
+          >
+            {busyId === v.vendor_id ? "Saving..." : suppressed ? "Do Not Contact" : "Allowed"}
+          </button>
         );
       },
     },

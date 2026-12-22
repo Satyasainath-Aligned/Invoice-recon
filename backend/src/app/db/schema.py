@@ -47,6 +47,7 @@ vendors = Table(
     metadata,
     Column("vendor_id", Integer, primary_key=True, autoincrement=True),
     Column("name", String(100), nullable=False, unique=True),
+    Column("do_not_contact", Boolean, nullable=True, server_default="0"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
@@ -165,6 +166,19 @@ quarantine_records = Table(
     CheckConstraint("source_type IN ('invoice', 'payment')", name="quarantine_source_allowed"),
     CheckConstraint("status IN ('pending', 'reprocessed', 'discarded')", name="quarantine_status_allowed"),
 )
+
+assistant_messages = Table(
+    "assistant_messages",
+    metadata,
+    Column("message_id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", Integer, ForeignKey("users.user_id"), nullable=False),
+    Column("role", String(20), nullable=False),
+    Column("content", Text, nullable=False),
+    Column("meta_json", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("role IN ('user', 'assistant')", name="assistant_role_allowed"),
+)
+Index("ix_assistant_messages_user_id_message_id", assistant_messages.c.user_id, assistant_messages.c.message_id)
 
 
 def show_sql(dialect_name: str = "sqlite") -> str:

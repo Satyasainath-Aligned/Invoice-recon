@@ -1,283 +1,316 @@
 # ReconFlow — Invoice & Payment Reconciliation Platform
 
-**ReconFlow** is a full-stack financial reconciliation platform that matches issued invoices against bank statement payments, flags discrepancies across deterministic and fuzzy matching rules, isolates malformed source rows into a quarantine queue, and includes a separate `ml/` module for data reasoning, gated exception-risk prediction, and a grounded documentation assistant (RAG).
+**ReconFlow** is a full-stack Accounts Payable (AP) and financial reconciliation platform. It replaces manual spreadsheet checking by matching issued invoices against bank payments, flagging discrepancies, isolating bad records into a quarantine queue, syncing **real live government invoice data daily**, and adding an **advisory ML risk pipeline**, a **structured AI Assistant**, and a read-only **MCP Server**.
 
 ---
 
 ## Table of Contents
-1. [What This Application Does](#what-this-application-does)
-2. [Users, Roles & Use Cases](#users-roles--use-cases)
-3. [What You Can View & Do on Each Page](#what-you-can-view--do-on-each-page)
-4. [Repository Structure](#repository-structure)
-5. [Running Locally](#running-locally)
-6. [Running the ML & RAG Tools (`ml/`)](#running-the-ml--rag-tools-ml)
-7. [API Highlights](#api-highlights)
-8. [Testing & Build Checks](#testing--build-checks)
-9. [Security & Production Notes](#security--production-notes)
-10. [Documentation](#documentation)
+1. [Quick Start (2 Commands)](#quick-start-2-commands)
+2. [What This Project Is About](#what-this-project-is-about)
+3. [Real Users & Role Permissions (`viewer`, `clerk`, `admin`)](#real-users--role-permissions-viewer-clerk-admin)
+4. [How Real Data Is Fetched & Synced Every Day](#how-real-data-is-fetched--synced-every-day)
+5. [How to Use the App (Page-by-Page Guide)](#how-to-use-the-app-page-by-page-guide)
+6. [AI Assistant (`Ask AI`) & Optional Live LLM Setup](#ai-assistant-ask-ai--optional-live-llm-setup)
+7. [MCP Server (`backend/mcp_server.py`)](#mcp-server-backendmcp_serverpy)
+8. [Machine Learning (`ml/`): Why It Exists & How to Run It](#machine-learning-ml-why-it-exists--how-to-run-it)
+9. [API Highlights](#api-highlights)
+10. [Testing, Build & Production Notes](#testing-build--production-notes)
+11. [Repository Structure & Documentation](#repository-structure--documentation)
 
 ---
 
-## What This Application Does
+## Quick Start (2 Commands)
 
-Finance and accounts payable (AP) teams often struggle to reconcile messy bank statement exports against issued invoices. **ReconFlow** automates that lifecycle end to end:
+Open **two terminals** inside `invoice-reconciliation-app/`:
 
-1. **Ingest & Clean:** Upload CSV or JSON batches of invoices and bank payments. Incoming data is trimmed, currency-normalized, date-standardized (`YYYY-MM-DD` / `DD/MM/YYYY`), and deduplicated.
-2. **Validate & Quarantine:** Records violating data contracts (bad IDs, negative amounts, missing vendors/dates) are routed into a **Quarantine** queue without breaking the valid batch.
-3. **Reconcile (6 Rules, Idempotent):** Pairs invoices to bank payments using exact matches, reference normalization, fuzzy vendor/payer similarity, tolerance checks, duplicate detection, and orphan reference detection. Re-running reconciliation preserves previously resolved manual decisions.
-4. **Triage & Audit:** Clerks investigate exceptions, manually link tricky invoice–payment pairs, export CSV/JSON reports, and every mutation is recorded in an immutable **Compliance Audit Log**.
-5. **Advisory ML & RAG (`ml/`):** Kept cleanly outside `backend/` and `frontend/`, providing:
-   - A read-only **data-reasoning report** (`ml/scripts/reasoning_report.py`) to inspect class imbalance, leaks, baselines, and vendor recall slices before modeling.
-   - A **gated predictive risk pipeline** (`recon_ml`) that scores incoming invoices as an advisory ranking (never replacing deterministic matching) and refuses to deploy until minimum labeled data and baseline gates pass.
-   - A **grounded RAG documentation assistant** (`POST /api/v1/assistant/ask`) backed by hybrid BM25 + TF-IDF cosine search over `docs/`, with automatic re-indexing when docs change, citation filtering, and an offline default requiring no API keys.
+### Windows (PowerShell)
+- **Terminal 1 — Backend** *(auto-creates `.env` with a random `JWT_SECRET`, syncs Python packages, runs migrations, seeds default accounts, starts FastAPI on `:8001`)*:
+  ```powershell
+  .\start-backend.ps1
+  ```
+- **Terminal 2 — Frontend** *(installs `node_modules` if missing, starts Vite UI on `:5180`)*:
+  ```powershell
+  .\start-frontend.ps1
+  ```
 
----
+### macOS / Linux
+- **Terminal 1:** `./start-backend.sh`
+- **Terminal 2:** `./start-frontend.sh`
 
-## Users, Roles & Use Cases
+### Open the App
+- **Web UI:** `http://127.0.0.1:5180`
+- **API Docs (Swagger):** `http://127.0.0.1:8001/docs`
+- **Health / Metrics:** `http://127.0.0.1:8001/health` · `http://127.0.0.1:8001/metrics`
 
-ReconFlow enforces role-based access control (**RBAC**) on both the API and the UI (`viewer < clerk < admin`). Self-registered users always start as `viewer`.
-
-| Role | Typical User | Primary Use Cases | Can View | Can Modify |
-| --- | --- | --- | --- | --- |
-| **`viewer`** | Auditor, Finance Lead, Stakeholder | Monitor match rates, review open exposure, inspect ledgers, download exception reports | Dashboard, Invoices, Bank Payments, Reconciliation runs & matches, Exceptions, Quarantine, Vendors *(read-only banners explain restricted actions)* | Nothing (read-only; create/upload/run buttons are hidden and API rejects writes with `403`) |
-| **`clerk`** | AP Specialist, Reconciliation Analyst | Upload invoice & bank CSV/JSON batches, fix/reprocess quarantined rows, run reconciliation, manually match pairs, resolve exceptions | Everything `viewer` can view | Create/edit invoices & payments, upload batches, reprocess/discard quarantine, run reconciliation, manual match, triage/resolve exceptions |
-| **`admin`** | Finance Ops Admin, Platform Owner | Manage user accounts, assign roles, activate/deactivate users, inspect full compliance audit history | Everything `clerk` can view **plus** Compliance Audit Log & user directory | Everything `clerk` can modify **plus** update user roles and active/inactive status |
-
-### Local Development Accounts
-Run `python -m app.db.seed --with-samples` to create initial local accounts (`admin`, `clerk`, `viewer`) and sample data. No default passwords are documented here or displayed in the login UI.
-
-To choose your own passwords, set these in your local `.env` (never commit `.env`):
-```ini
-SEED_ADMIN_PASSWORD=<strong-password>
-SEED_CLERK_PASSWORD=<strong-password>
-SEED_VIEWER_PASSWORD=<strong-password>
-```
-New users can also self-register at `/register` (accounts always start with the read-only `viewer` role).
-
-> **Production safety:** `seed.py` refuses to use fallback dev passwords when `APP_ENV` is set to `prod` or `production`.
+> **Accounts:** Local accounts (`admin`, `clerk`, `viewer`) are created by `backend/src/app/db/seed.py`. No hardcoded passwords are stored in this README or shown in the login UI. Set custom passwords in `.env` with `SEED_ADMIN_PASSWORD`, `SEED_CLERK_PASSWORD`, and `SEED_VIEWER_PASSWORD`, or self-register at `/register` (new sign-ups start as read-only `viewer`).
 
 ---
 
-## What You Can View & Do on Each Page
+## What This Project Is About
 
-| Page / Route | Who Uses It | What You See & Can Do |
-| --- | --- | --- |
-| **Login / Register** (`/login`, `/register`) | Everyone | Sign in with username or email, or register a new `viewer` account. No hardcoded passwords are shown in the UI. |
-| **Executive Dashboard** (`/dashboard`) | All roles | KPI cards (match rate, open exposure, active exceptions, pending quarantine), reconciliation donut chart, 6-category exception breakdown, top vendors scorecard, last run summary, and recent activity feed. |
-| **Invoices Ledger** (`/invoices`) | All roles (`clerk+` edits) | Paginated invoice list (`15/page`), filter pills (`All`, `Open`, `Matched`, `Exception`), search, due-date filters, and slide-over detail drawer. `clerk+` sees **New Invoice** and **Upload CSV/JSON**; `viewer` sees a read-only info banner. |
-| **Bank Payments Ledger** (`/payments`) | All roles (`clerk+` edits) | Paginated bank transaction history with search and paid-date filters. `clerk+` can add payments or upload bank statement CSV/JSON batches. |
-| **Reconciliation Engine** (`/reconciliation`) | All roles (`clerk+` runs) | Side-by-side matched invoice ↔ payment pairs (`exact`, `normalised`, `manual`), match confidence, and recent run history. `clerk+` can adjust dollar tolerance, run reconciliation, and create **Manual Matches** (also available from the top bar). |
-| **Exceptions Queue** (`/exceptions`) | All roles (`clerk+` resolves) | Filterable queue by status, category, severity, and search; CSV and JSON report exports. `clerk+` can update status and attach resolution notes. |
-| **Data Quarantine Inspector** (`/quarantine`) | All roles (`clerk+` fixes) | Inspect rows rejected by data contracts along with field-level error reasons. `clerk+` can edit raw JSON and reprocess or discard records. |
-| **Vendors Directory** (`/vendors`) | All roles | Counterparty rollup showing invoice volume, exposure, and match rates per vendor. |
-| **Compliance Audit Log** (`/audit-log`) | `admin` only | RBAC user management (role & status toggles) and immutable log of user mutations and automated reconciliation runs. |
+In real finance and AP teams, invoices live in one place (ERP / billing) and actual payments arrive in another (bank statements). Staff spend hours checking: *"Was INV-1042 paid? Was it short-paid? Was it paid twice? Which rows have bad dates or missing vendors?"*
 
----
-
-## Repository Structure
+**ReconFlow automates that entire lifecycle:**
 
 ```text
-Invoice-recon/
-├── backend/       # FastAPI REST API, JWT auth, RBAC, cleaning, contracts & reconciliation engine
-│   ├── src/app/
-│   │   ├── api/v1/        # auth, vendors, scoring, invoices, payments, pipeline, reconciliation, exceptions, dashboard, assistant
-│   │   ├── core/          # config, database, security, standardized error handlers, ml_bridge
-│   │   ├── db/            # SQLAlchemy Core schema (9 tables) & idempotent seeder
-│   │   ├── models/        # Pydantic request/response contracts
-│   │   ├── repositories/  # SQL data-access layer (SQLite & PostgreSQL)
-│   │   └── services/      # auth, cleaning, contract, ingestion, reconciliation, exception, dashboard, export
-│   ├── data/samples/      # sample_invoices.csv (30 rows) & sample_bank_payments.csv (32 rows)
-│   ├── migrations/        # Alembic migrations
-│   └── tests/             # pytest suite (48 unit, integration, contract & boundary tests)
-├── frontend/      # React 18 + TypeScript + Vite 6 UI
-│   └── src/
-│       ├── api/           # Typed API clients & standardized error handling
-│       ├── components/    # Common (ErrorBanner, DataTable, Pagination), layout, dashboard, modals
-│       ├── context/       # AuthContext with 401 auto-logout & hasRole()
-│       └── pages/         # Dashboard, Invoices, Payments, Reconciliation, Exceptions, Quarantine, Vendors, Audit Log
-├── database/      # SQLite dev.db & reference SQL DDL/seed scripts
-├── ml/            # Separate ML & RAG package (zero coupling back to backend/)
-│   ├── models/            # Deployed model artifacts (git-ignored when trained)
-│   ├── scripts/           # reasoning_report.py (stdlib-only, read-only SQLite audit)
-│   ├── src/recon_ml/      # features, pipeline, evaluate, train, serve + llm/ (hybrid RAG)
-│   ├── pyproject.toml     # Optional `risk` (scikit-learn/mlflow) & `llm` (anthropic/openai) extras
-│   └── README.md          # ML-specific commands & Windows long-path notes
-├── docs/          # Architecture, API spec, data contracts, feature analysis & problem-card.md
-└── docker-compose.yml
+  Real Live Feed (NYC Open Data, daily)   OR   Manual CSV / JSON Upload
+                         │
+                         ▼
+         1. Clean & Normalize (dates, currency, trimming, dedupe)
+                         │
+                         ▼
+         2. Validate Data Contracts ──(invalid rows)──► Quarantine Queue
+                         │                               (fix & reprocess)
+                         ▼
+         3. 6-Rule Reconciliation Engine (deterministic + fuzzy, idempotent)
+            ├─ Matched pairs (exact, normalised, manual)
+            └─ Exceptions (missing, orphan, mismatch, duplicate, name mismatch)
+                         │
+                         ▼
+         4. Triage, Aging Buckets, Vendor DNC Controls & Audit Log
+                         │
+                         ├──► Advisory ML Risk Pipeline (early warning only)
+                         ├──► AI Assistant Drawer (SQL tools + RAG + PII redaction)
+                         └──► Read-Only MCP Server (for external AI clients)
 ```
+
+**Core design rule:** Reconciliation matching, counts, aging calculations, and permissions are **100% deterministic**. ML and LLMs only *assist* (risk ranking, explanations, and Q&A) — they never replace financial matching rules.
 
 ---
 
-## Running Locally
+## Real Users & Role Permissions (`viewer`, `clerk`, `admin`)
 
-### Prerequisites
-- **Python 3.10+** (with `uv` or `pip`)
-- **Node.js 20+** and `npm`
-- *(Optional)* **Docker & Docker Compose** (Postgres + Backend + Frontend)
+ReconFlow enforces Role-Based Access Control (**RBAC**) on **both** the UI (restricted buttons are hidden) and the backend API (unauthorized writes return `403 Forbidden`).
 
-### Option A: Local Setup (SQLite — Fastest Way to Start)
+> **Note:** *Vendors* are the external companies/contractors you track on the `/vendors` page — they do **not** have logins.
 
-#### 1. Clone the `dev` branch
-```bash
-git clone -b dev https://github.com/Satyasainath-Aligned/Invoice-recon.git
-cd Invoice-recon
-```
+| Role | Real-World User | Can View | Can Modify / Trigger |
+| --- | --- | --- | --- |
+| **`viewer`** | Auditor, Finance Lead, Stakeholder | Dashboard, Invoices, Bank Payments, Reconciliation, Exceptions, Quarantine, Vendors, Live Data Feed status, **Ask AI** (own chat history) | **Nothing** (strictly read-only). Self-registered users start here. |
+| **`clerk`** | AP Specialist, Reconciliation Analyst | Everything `viewer` can view | Create/edit invoices & payments, **Upload CSV/JSON**, **Sync NYC Data**, **Run Reconciliation**, **Manual Match**, resolve/dismiss exceptions, reprocess/discard quarantine, toggle vendor **Do Not Contact**. |
+| **`admin`** | Finance Ops Admin, System Owner | Everything `clerk` can view **plus** **Audit Log** & user directory | Everything `clerk` can do **plus** change user roles (`viewer` / `clerk` / `admin`) and activate/deactivate accounts. |
 
-#### 2. Configure `.env`
-- **Windows (PowerShell):** `Copy-Item .env.example .env`
-- **macOS / Linux:** `cp .env.example .env`
+**Easy way to remember:**
+- **`viewer`** = Look & ask questions
+- **`clerk`** = Do the daily finance work
+- **`admin`** = Manage people & audit compliance
 
-Set a strong `JWT_SECRET` (at least 32 characters). SQLite (`database/db/dev.db`) is used by default — no external database needed. For PostgreSQL, set:
+---
+
+## How Real Data Is Fetched & Synced Every Day
+
+Instead of relying only on fake sample rows, ReconFlow connects directly to **real, daily-updated public invoice & payment data** (no API key or login needed):
+
+- **Primary source:** [NYC Open Data — `emrz-5p35` (*Invoices for Open Market Order Charges*)](https://data.cityofnewyork.us/) — real contractor invoices with billed amount (`invoicebillamount`), actual payment amount (`invoicepayamount`), `paymentid`, status, and dates (including real exact matches and real short-payments).
+- **Enrichment source:** Companion dataset `mdbu-nrqn` — joined on `omonumber` to provide real work-type + borough counterparty labels (e.g., `7Afa - Brooklyn`, `Util - Bronx`, `Gc - Manhattan`).
+
+### 3 Ways Data Enters ReconFlow
+
+| Method | How it works | When to use |
+| --- | --- | --- |
+| **1. Automatic Daily Sync (built-in)** | FastAPI `lifespan` runs a background daemon thread (`RealDataSyncService`) controlled by `.env`: `AUTO_SYNC_ENABLED=true`, `AUTO_SYNC_INTERVAL_HOURS=24`, `AUTO_SYNC_LIMIT=200`. | Runs automatically every 24h while the backend is running. Shared database — everyone sees the fresh data. |
+| **2. Manual `Sync NYC Data` Button** | `clerk` / `admin` clicks **Sync NYC Data** in the **Live Data Feed** card on `/dashboard` (`POST /api/v1/sync/run`). | Pull fresh data immediately and auto-refresh Dashboard KPIs, charts, and aging buckets. |
+| **3. CLI Sync / External Scheduler** | Run from `backend/`:<br>`uv run python scripts/sync_real_data.py --limit 500`<br>*(Add `--reset` to wipe old transactional rows while keeping user accounts & chat history.)* | First-time bulk load, or scheduling via Windows Task Scheduler / Linux `cron` / cloud CronJob in production. |
+
+*(Every sync is **idempotent** using deterministic IDs `INV-{paymentid}` / `P-{paymentid}`, flows through the real cleaning/contract/reconciliation pipeline, and writes a `sync_real_data` entry to the **Compliance Audit Log**.)*
+
+### Manual Batch Upload (`Upload CSV` in the top bar)
+Real companies also receive spreadsheets/exports from ERPs or banks without APIs. Clicking **Upload CSV** (`clerk`/`admin`) accepts **CSV or JSON**:
+- **Invoices:** `invoice_id,vendor,amount,due_date` *(optional: `status`, `notes`)*
+- **Payments:** `payment_id,invoice_ref,payer_name,amount_paid,paid_on` *(optional: `source_file`)*
+- Invalid rows never crash the batch — they are safely routed to `/quarantine` for review and reprocessing.
+
+---
+
+## How to Use the App (Page-by-Page Guide)
+
+| Page / Feature | Who Uses It | What You Can View & Do |
+| --- | --- | --- |
+| **Login / Register** (`/login`, `/register`) | Everyone | Sign in with username or email, or register a new read-only `viewer` account. |
+| **Executive Dashboard** (`/dashboard`) | All roles | Total Invoiced, Auto-Match Rate, Open Exposure, Active Exceptions, donut chart, 6-category exception breakdown, **Unpaid Invoice Aging** buckets (`not yet` → `120+`), **Live Data Feed** (`Auto-sync: every 24h` + **Sync NYC Data** for `clerk+`), Top Vendors, Last Run, and Recent Activity. |
+| **Invoices Ledger** (`/invoices`) | All roles (`clerk+` edits) | Paginated invoice list (`15/page`), status filters (`All`, `Open`, `Matched`, `Exception`), search, due-date filters, detail drawer, create/edit, and batch upload. |
+| **Bank Payments Ledger** (`/payments`) | All roles (`clerk+` edits) | Paginated bank payment records with search and paid-date filters; add individual payments or upload statement batches. |
+| **Reconciliation Engine** (`/reconciliation`) | All roles (`clerk+` runs) | Side-by-side matched invoice ↔ payment pairs (`exact`, `normalised`, `manual`), confidence scores, run history, adjustable tolerance, **Run Reconciliation**, and **Manual Match**. |
+| **Exceptions Queue** (`/exceptions`) | All roles (`clerk+` resolves) | Filterable queue by status, category, severity, and search; export CSV/JSON reports; resolve/dismiss items with notes. |
+| **Data Quarantine** (`/quarantine`) | All roles (`clerk+` fixes) | Rows rejected by data contracts with exact field-level error reasons; edit JSON and reprocess or discard. |
+| **Vendors Directory** (`/vendors`) | All roles (`clerk+` toggles) | Vendor volume, exposure, match rates, and **Do Not Contact** policy flag (badge for `viewer`, toggle button for `clerk`/`admin`, audit logged). |
+| **Compliance Audit Log** (`/audit-log`) | `admin` only | Manage user roles/active status and inspect immutable logs of syncs, uploads, reconciliation runs, and manual changes. |
+| **Ask AI Drawer** (top-right button) | All roles | Ask live database or docs questions; receives formatted **Summary / Key Details / Next Step** answers with tool/source badges, PII redaction, and **DB-persisted per-user chat history** (plus **Clear chat** button). |
+
+### Typical Daily Workflow
+1. **Sync / Upload:** Data arrives automatically every 24h (or `clerk` clicks **Sync NYC Data** / **Upload CSV**).
+2. **Quarantine:** If any uploaded rows failed validation, `clerk` fixes and reprocesses them on `/quarantine`.
+3. **Reconcile:** `clerk` reviews matches on `/reconciliation` (and creates manual matches if needed).
+4. **Triage:** `clerk` resolves mismatches on `/exceptions` and flags disputed vendors **Do Not Contact** on `/vendors`.
+5. **Monitor & Ask:** `viewer` / Finance Leads monitor `/dashboard` aging & KPIs, download reports, and query **Ask AI**.
+6. **Audit:** `admin` reviews user permissions and compliance records on `/audit-log`.
+
+---
+
+## AI Assistant (`Ask AI`) & Optional Live LLM Setup
+
+The assistant uses a **bounded agent loop** with:
+- **5 read-only tools** (strict Pydantic validation): `count_invoices_by_status`, `get_invoice`, `list_open_exceptions`, `dashboard_summary`, `search_docs` (hybrid BM25 + TF-IDF RAG over `docs/`).
+- **Structured executive answers:** Prompts enforce **Summary → Key Details → Next Step**, rendered safely in the UI with bold text, inline code, and bullet lists.
+- **Guardrails & PII protection:** Blocks prompt injections and secret leakage; redacts emails, phone numbers, card numbers, and PANs *before* calling the LLM, writing traces, or saving chat history.
+- **Persistent per-user chat history:** Stored in the `assistant_messages` table (`GET /api/v1/assistant/history`, `DELETE /api/v1/assistant/history`) — only PII-redacted text is persisted, and each user sees only their own conversation.
+- **Gateway controls:** Small/strong model routing, SHA-256 response caching, daily cost budget (`LLM_DAILY_BUDGET`), and JSONL tracing.
+
+### Works Offline by Default — Or Connect a Live LLM
+By default (`LLM_PROVIDER=offline`), ReconFlow uses a deterministic zero-key stand-in. To enable a live LLM (e.g., **Groq** free tier, OpenAI, Gemini, OpenRouter, or local Ollama), update `.env` and restart the backend:
+
 ```ini
-DATABASE_URL=postgresql://app:secret@localhost:5432/reconcile_db
+# Example: Groq (OpenAI-compatible endpoint)
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=qwen/qwen3.8-27b
+LLM_STRONG_MODEL=openai/gpt-oss-120b
+GROQ_API_KEY=<your-key>
+PROMPT_VERSION=v1
+LLM_DAILY_BUDGET=1.0
 ```
+*(Never commit `.env` or API keys. `.gitignore` excludes `.env`, `secrets/`, and `logs/`.)*
 
-#### 3. Backend Setup, Migration, Seed & Run (`backend/`)
+---
+
+## MCP Server (`backend/mcp_server.py`)
+
+ReconFlow includes a standalone read-only **Model Context Protocol (MCP)** server over `stdio` so external AI clients (Claude Desktop, Cursor, Copilot, etc.) can safely query ReconFlow without custom API wrappers:
+
 ```powershell
 cd backend
+uv run python mcp_server.py
 ```
 
-Create a virtual environment and install dependencies:
-- **Using `uv`:** `uv sync --group dev`
-- **Windows PowerShell (`pip`):**
-  ```powershell
-  python -m venv .venv
-  .\.venv\Scripts\Activate.ps1
-  pip install -e ".[dev]"
-  ```
-- **macOS / Linux (`pip`):**
-  ```bash
-  python3 -m venv .venv
-  source .venv/bin/activate
-  pip install -e ".[dev]"
-  ```
+### Exposed MCP Tools (6 total)
+- `count_invoices_by_status(status)` — live counts by `open`, `matched`, or `exception`
+- `get_invoice(invoice_id)` — single invoice lookup (e.g., `INV-2538661`)
+- `list_open_exceptions(category?, limit?)` — active reconciliation exceptions
+- `dashboard_summary()` — live KPIs, match rate, and open exposure
+- `search_docs(query, k?)` — hybrid RAG over `docs/`
+- `preview_nyc_invoices(limit?)` — live read-only preview from NYC Open Data (`emrz-5p35` + `mdbu-nrqn`)
 
-Run migrations and seed dev users + sample data (`30` invoices, `32` bank payments):
-```powershell
-alembic upgrade head
-python -m app.db.seed --with-samples
-```
-
-Start the FastAPI backend:
-```powershell
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
-```
-- Interactive OpenAPI / Swagger UI: `http://127.0.0.1:8001/docs`
-- Health check: `http://127.0.0.1:8001/health`
-
-#### 4. Frontend Setup & Run (`frontend/`)
-Open a **second terminal**:
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-*(If PowerShell blocks `npm.ps1`, use `npm.cmd install` and `npm.cmd run dev`.)*
-
-Open **`http://127.0.0.1:5180`**. Vite proxies `/api`, `/health`, and `/ready` to `http://127.0.0.1:8001` (override with `VITE_BACKEND_URL`).
+*(Logs are redirected to `stderr` so `stdio` JSON-RPC on `stdout` stays clean. Note: MCP is an on-demand interface for AI clients — scheduled daily DB updates are handled by `RealDataSyncService` / `sync_real_data.py`.)*
 
 ---
 
-### Option B: Docker Compose (PostgreSQL + Backend + Frontend)
-```bash
-docker compose up --build
-```
-- Frontend: `http://localhost:5173`
-- Backend API Docs: `http://localhost:8000/docs`
+## Machine Learning (`ml/`): Why It Exists & How to Run It
 
----
+### Why ML Exists Here
+ML **does not replace matching**. It answers one **early-warning question** at invoice ingestion — *before* the bank payment arrives:
+> *"Based on historical vendor behavior, amount, and due date, how likely is this invoice to end up in the exception queue?"*
 
-## Running the ML & RAG Tools (`ml/`)
+This lets AP clerks proactively check risky invoices upfront instead of waiting for reconciliation failures.
 
-All data reasoning, predictive modeling, and RAG assistant code live in [`ml/`](ml/README.md).
+### Do You Retrain Every Time New Data Arrives?
+**No.**
+- **Scoring (prediction):** Runs instantly on new invoices using the already-saved model (`ml/models/final.joblib`).
+- **Retraining:** Run only **periodically** (monthly/quarterly) or when **PSI drift alerts** fire (`ml/src/recon_ml/drift.py`).
+- **Safety gates:** `recon_ml.train` uses chronological `train` / `valid` / `holdout` splits and **refuses to promote** a model unless data readiness (`>= 200` rows, `>= 20` positives) and baseline gates pass. When promoted, it atomically swaps `ml/models/final.joblib` and the API hot-reloads it with zero restart.
 
-### 1. Read-Only Data-Reasoning Report (No Extra Packages Needed)
-```powershell
-cd ml
-python scripts/reasoning_report.py
-```
-Reports label balance (excluding low-severity `reference_format` notices), `invoices.status` vs `exceptions` consistency, chronological split, leak suspects, non-degenerate rolling baseline metrics, and recall sliced by vendor.
+### Commands to Run ML (`ml/`)
 
-### 2. Train, Evaluate, Gate & Promote the Risk Model
-Requires optional `risk` extras (`pandas`, `scikit-learn`, `joblib`, `mlflow`):
-```powershell
-cd ml
-$env:PYTHONPATH = "src"
-# On Windows, keep the ML venv path short to avoid the 260-char MAX_PATH limit:
-$env:UV_PROJECT_ENVIRONMENT = "C:\venvs\recon-ml"
-uv sync --extra risk
-uv run python -m recon_ml.train
-```
-- Uses dynamic chronological 3-way splits (`train` / `valid` / `holdout`) so cutoffs adapt as new data arrives.
-- Refuses to promote if labeled data is too small (e.g., default seeded `dev.db` has 30 invoices and 0 `exceptions` rows) or if holdout metrics fall below the baseline gate.
-- Atomically writes `ml/models/final.joblib`, `champion.json`, and `evaluation.json`; the running API hot-reloads the new model automatically via file `mtime_ns` with zero restart.
-- Set `MLFLOW_ENABLED=true` to log runs to MLflow.
+1. **Read-only Data-Reasoning Report (stdlib only, no extra packages needed):**
+   ```powershell
+   cd ml
+   python scripts/reasoning_report.py
+   ```
+   Reports invoice counts, label balance, status consistency, chronological split, leak suspects (`invoices.status`), rule baselines, and per-vendor recall slices.
 
-### 3. Documentation RAG Assistant (`POST /api/v1/assistant/ask`)
-- Works **offline by default** (`LLM_PROVIDER=offline` — zero API keys, zero network, pure-stdlib BM25 + TF-IDF cosine hybrid search + RRF + citation filtering).
-- Automatically re-indexes whenever `.md` files in `docs/` are added, edited, or deleted.
-- To switch to a real LLM, install `ml`'s `llm` extras (`anthropic` / `openai`) and configure `.env`:
-  ```ini
-  LLM_PROVIDER=openai            # or anthropic
-  LLM_MODEL=llama3.2             # e.g. Ollama local model
-  LLM_BASE_URL=http://localhost:11434/v1
-  ```
+2. **Train, Evaluate, Gate & Promote the Risk Model:**
+   ```powershell
+   cd ml
+   $env:PYTHONPATH = "src"
+   # Optional on Windows to avoid MAX_PATH limits:
+   $env:UV_PROJECT_ENVIRONMENT = "C:\venvs\recon-ml"
+   uv sync --extra risk
+   uv run python -m recon_ml.train
+   ```
+   *(Set `MLFLOW_ENABLED=true` to log experiment runs to MLflow. Uncalibrated `class_weight="balanced"` scores surface a `score_warning` so they are never shown as raw `%` probabilities.)*
+
+3. **Data readiness note:** Real production accuracy improves significantly once `received_on`, `has_po` / `po_number`, `line_count`, and vendor `origin` (`domestic`/`import`) are added to the schema — see [`docs/problem-card.md`](docs/problem-card.md).
 
 ---
 
 ## API Highlights
 
-All errors use a single standardized JSON envelope: `{"error": {"code": "...", "message": "...", "details": [...]}}`.
+All errors use one standardized envelope: `{"error": {"code": "...", "message": "...", "details": [...]}}`.
 
 | Method | Endpoint | Min Role | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Public | Liveness check |
-| `POST` | `/api/v1/auth/register` | Public | Create a new `viewer` account |
-| `POST` | `/api/v1/auth/login` / `/token` | Public | Issue JWT bearer token (JSON or OAuth2 form) |
-| `GET` | `/api/v1/auth/me` | `viewer` | Current authenticated user profile |
+| `GET` | `/health` · `/ready` · `/metrics` | Public | Liveness, readiness, and Prometheus metrics |
+| `POST` | `/api/v1/auth/register` · `/login` · `/token` | Public | Register `viewer` or issue JWT bearer token |
 | `GET`/`PATCH` | `/api/v1/auth/users` | `admin` | List users, update roles & active status |
-| `GET`/`POST`/`PATCH` | `/api/v1/invoices` | `viewer` / `clerk` | Paginated ledger, create, update, CSV/JSON upload (`/upload`) |
-| `GET`/`POST` | `/api/v1/payments` | `viewer` / `clerk` | Paginated payments ledger, create, CSV/JSON upload (`/upload`) |
-| `POST` | `/api/v1/reconcile/run` | `clerk` | Run idempotent 6-rule matching engine |
-| `POST` | `/api/v1/reconcile/manual-match` | `clerk` | Manually link an invoice to a bank payment |
-| `GET`/`PATCH` | `/api/v1/exceptions` | `viewer` / `clerk` | Triage queue, resolve/dismiss, export (`/export?format=csv\|json`) |
-| `GET`/`POST` | `/api/v1/pipeline/quarantine` | `viewer` / `clerk` | Inspect, reprocess, or discard quarantined records |
-| `GET` | `/api/v1/dashboard/summary` | `viewer` | KPI metrics, chart breakdowns, last run summary |
-| `GET` | `/api/v1/invoices/score/status` | `viewer` | Risk model deployment & calibration status |
-| `POST` | `/api/v1/invoices/score` | `viewer` | Advisory pre-match risk score (`503` until a gated model is promoted) |
-| `POST` | `/api/v1/assistant/ask` | `viewer` | Grounded RAG answer over `docs/` with source citations |
+| `GET`/`POST`/`PATCH` | `/api/v1/invoices` (`+/upload`) | `viewer` / `clerk` | Paginated ledger, CRUD, CSV/JSON batch upload |
+| `GET`/`POST`/`PATCH` | `/api/v1/payments` (`+/upload`) | `viewer` / `clerk` | Paginated payments, CRUD, CSV/JSON batch upload |
+| `POST` | `/api/v1/reconcile/run` · `/manual-match` | `clerk` | Run 6-rule matching engine / link manual pairs |
+| `GET`/`PATCH` | `/api/v1/exceptions` (`+/export`) | `viewer` / `clerk` | Triage, resolve/dismiss, export CSV/JSON |
+| `GET`/`POST` | `/api/v1/pipeline/quarantine` | `viewer` / `clerk` | Inspect, edit, reprocess, or discard bad rows |
+| `GET`/`PATCH` | `/api/v1/vendors` (`/{id}`) | `viewer` / `clerk` | Counterparty metrics & `do_not_contact` toggle |
+| `GET` | `/api/v1/dashboard/summary` · `/charts` · `/aging` | `viewer` | Live KPIs, charts, and unpaid aging buckets |
+| `GET`/`POST` | `/api/v1/sync/status` · `/run` | `viewer` / `clerk` | Auto-sync status & manual NYC Open Data sync |
+| `POST`/`GET`/`DELETE` | `/api/v1/assistant/ask` · `/history` | `viewer` | AI Assistant Q&A + per-user redacted chat history |
+| `GET`/`POST` | `/api/v1/invoices/score/status` · `/score` | `viewer` | Advisory ML risk score (`503` until promoted) |
 
 ---
 
-## Testing & Build Checks
+## Testing, Build & Production Notes
 
-- **Backend tests (`backend/`):**
+- **Backend test suite (`backend/`):**
   ```powershell
-  pytest -q
+  uv run pytest -q
   ```
-  Runs **48 tests** covering auth/RBAC, cleaning/contracts/quarantine, reconciliation & idempotency, exports, ML gates & rolling window boundaries, RAG table chunking/auto-reindexing/citation filtering, and API validation limits.
-- **Frontend build (`frontend/`):**
+  Covers auth/RBAC, cleaning/contracts/quarantine, 6-rule reconciliation & idempotency, AI assistant guardrails/history/cache/budget, aging & vendor DNC, daily sync scheduler, observability/JSON logs/traces/metrics, strict staging/prod config, least-privilege DB roles & IAM policy, and release/recovery helpers (**76 tests**).
+- **Frontend production build (`frontend/`):**
   ```powershell
-  npm run build   # runs `tsc -b && vite build` (use `npm.cmd run build` on restricted PowerShell)
+  npm.cmd run build   # runs `tsc -b && vite build`
   ```
+- **Docker Compose (optional, requires Docker Desktop):**
+  Set `DB_PASSWORD`, `APP_DB_PASSWORD`, and `JWT_SECRET` in `.env`, then run `docker compose up --build`.
+  Includes isolated internal DB network, `migrate` job, hardened non-root Dockerfiles, and least-privilege PostgreSQL grants (`audit_logs` append-only via `python -m app.db.roles`).
+- **Observability & Incident Docs:** Structured JSON logs with trace IDs, Prometheus `/metrics`, OpenTelemetry tracing, alert rules (`deploy/observability/alerts.yml`), and runbook (`docs/observability/runbook.md`).
 
 ---
 
-## Security & Production Notes
+## Repository Structure & Documentation
 
-- **No exposed UI credentials:** Hardcoded demo passwords have been removed from `LoginPage.tsx`.
-- **Tightened CORS:** Explicit method whitelist (`GET`, `POST`, `PATCH`, `OPTIONS`) and headers (`Authorization`, `Content-Type`) controlled via `CORS_ORIGINS`.
-- **Friendly UI errors:** `ErrorBanner.tsx` strips raw `body.` prefixes from `422` validation fields and shows clear actionable sentences for `403` and non-JSON/unexpected responses.
-- **Deterministic core preserved:** Exact, normalised, duplicate, and value-mismatch reconciliation stays rule-based; ML is strictly an advisory pre-match ranking signal.
-- **Calibration honesty:** Uncalibrated `class_weight="balanced"` scores are flagged with `score_warning` so they are never displayed as `%` probabilities.
-- **Data readiness note:** Prior to training a production model, capture `received_on`, `has_po` / `po_number`, `line_count`, and vendor `origin` (`domestic` / `import`) in the schema — see [`docs/problem-card.md`](docs/problem-card.md).
+```text
+invoice-reconciliation-app/
+├── start-backend.ps1 / .sh     # One-command backend bootstrap & server start
+├── start-frontend.ps1 / .sh    # One-command frontend bootstrap & dev server start
+├── backend/
+│   ├── mcp_server.py           # Read-only MCP stdio server (6 tools)
+│   ├── scripts/sync_real_data.py # CLI real-data sync (NYC Open Data)
+│   ├── migrations/             # Alembic migrations (incl. vendor DNC & chat history)
+│   ├── src/app/
+│   │   ├── api/v1/             # auth, vendors, invoices, payments, reconciliation,
+│   │   │                       # exceptions, pipeline, dashboard, assistant, sync, scoring
+│   │   ├── core/               # config, secrets, database, security, observability, recovery
+│   │   ├── db/                 # SQLAlchemy Core schema (10 tables), roles, seeder
+│   │   ├── repositories/       # SQL repositories (SQLite & PostgreSQL)
+│   │   └── services/           # cleaning, contract, ingestion, nyc_open_data,
+│   │                           # sync_scheduler, reconciliation, exception, dashboard, export
+│   └── tests/                  # pytest suite (76 tests)
+├── frontend/                   # React 18 + TypeScript + Vite 6 UI
+│   └── src/
+│       ├── api/                # Typed REST clients (incl. assistantApi, syncApi)
+│       ├── components/         # AssistantDrawer, RealDataSyncCard, AgingBucketsCard, modals
+│       └── pages/              # Dashboard, Invoices, Payments, Reconciliation,
+│                               # Exceptions, Quarantine, Vendors, Audit Log
+├── ml/                         # Separate ML, drift & agentic RAG package
+│   ├── prompts/                # Versioned structured prompts (agent_v1.txt, agent_v2.txt)
+│   ├── scripts/                # reasoning_report.py (read-only audit)
+│   └── src/recon_ml/           # features, pipeline, evaluate, train, serve, drift, registry + llm/
+├── deploy/                     # IAM least-privilege policy & Prometheus alerts
+├── docs/                       # Architecture, API spec, contracts, problem-card, cloud & runbook
+└── docker-compose.yml          # Hardened multi-service stack
+```
 
----
-
-## Documentation
+### Further Reading
 - [`docs/architecture.md`](docs/architecture.md) — Layer boundaries & RBAC model
-- [`docs/api-spec-v1.md`](docs/api-spec-v1.md) — Endpoint contracts & error envelope specification
-- [`docs/data-contracts.md`](docs/data-contracts.md) — Cleaning rules, validation contracts & quarantine rules
-- [`docs/feature-analysis.md`](docs/feature-analysis.md) — Feature breakdown & delivery roadmap
-- [`docs/problem-card.md`](docs/problem-card.md) — ML problem framing, leaks, baseline, fairness & readiness checklist
+- [`docs/api-spec-v1.md`](docs/api-spec-v1.md) — Endpoint contracts & error envelope
+- [`docs/data-contracts.md`](docs/data-contracts.md) — Cleaning, validation & quarantine rules
+- [`docs/problem-card.md`](docs/problem-card.md) — ML problem framing, leaks, baselines & readiness
+- [`docs/cloud/environments.md`](docs/cloud/environments.md) — Environment promotion & cloud mapping
+- [`docs/observability/runbook.md`](docs/observability/runbook.md) — Operational alerts & incident response
 - [`ml/README.md`](ml/README.md) — ML & RAG package guide

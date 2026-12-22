@@ -1,7 +1,7 @@
 """SQL repository for vendors and vendor-level invoice aggregations."""
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Connection, Engine
@@ -46,6 +46,7 @@ class VendorRepository:
             select(
                 vendors.c.vendor_id,
                 vendors.c.name,
+                vendors.c.do_not_contact,
                 func.count(invoices.c.invoice_id).label("invoice_count"),
                 func.coalesce(func.sum(invoices.c.amount), 0.0).label("total_amount"),
                 func.coalesce(func.sum(case((invoices.c.status == "open", 1), else_=0)), 0).label("open_count"),
@@ -53,13 +54,14 @@ class VendorRepository:
                 func.coalesce(func.sum(case((invoices.c.status == "exception", 1), else_=0)), 0).label("exception_count"),
             )
             .outerjoin(invoices, invoices.c.vendor_id == vendors.c.vendor_id)
-            .group_by(vendors.c.vendor_id, vendors.c.name)
+            .group_by(vendors.c.vendor_id, vendors.c.name, vendors.c.do_not_contact)
             .order_by(vendors.c.name)
         )
         with self.engine.connect() as conn:
             return [
                 {
                     **dict(row),
+                    "do_not_contact": bool(row["do_not_contact"]),
                     "total_amount": round(float(row["total_amount"]), 2),
                 }
                 for row in conn.execute(query).mappings()
@@ -70,6 +72,7 @@ class VendorRepository:
             select(
                 vendors.c.vendor_id,
                 vendors.c.name,
+                vendors.c.do_not_contact,
                 func.count(invoices.c.invoice_id).label("invoice_count"),
                 func.coalesce(func.sum(invoices.c.amount), 0.0).label("total_amount"),
                 func.coalesce(func.sum(case((invoices.c.status == "open", 1), else_=0)), 0).label("open_count"),
@@ -78,13 +81,27 @@ class VendorRepository:
             )
             .outerjoin(invoices, invoices.c.vendor_id == vendors.c.vendor_id)
             .where(vendors.c.vendor_id == vendor_id)
-            .group_by(vendors.c.vendor_id, vendors.c.name)
+            .group_by(vendors.c.vendor_id, vendors.c.name, vendors.c.do_not_contact)
         )
         with self.engine.connect() as conn:
             row = conn.execute(query).mappings().first()
         if row is None:
             return None
-        return {**dict(row), "total_amount": round(float(row["total_amount"]), 2)}
+        return {
+            **dict(row),
+            "do_not_contact": bool(row["do_not_contact"]),
+            "total_amount": round(float(row["total_amount"]), 2),
+        }
+
+    def update_do_not_contact(self, vendor_id: int, do_not_contact: bool) -> dict[str, Any] | None:
+        """Persist a vendor's contact-suppression flag and return the updated summary."""
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(vendors).where(vendors.c.vendor_id == vendor_id).values(do_not_contact=do_not_contact)
+            )
+        if result.rowcount == 0:
+            return None
+        return self.get_summary(vendor_id)
 
     def count(self) -> int:
         with self.engine.connect() as conn:

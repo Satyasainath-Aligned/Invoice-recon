@@ -44,6 +44,21 @@ export interface DashboardCharts {
   top_vendors: TopVendorItem[];
 }
 
+export interface AgingBucket {
+  label: string;
+  count: number;
+  amount: number;
+  invoice_ids: string[];
+}
+
+export interface DashboardAging {
+  as_of: string;
+  total_unpaid_count: number;
+  total_unpaid_amount: number;
+  over_90_count: number;
+  buckets: AgingBucket[];
+}
+
 export interface AuditLogItem {
   log_id: number;
   user_id: number | null;

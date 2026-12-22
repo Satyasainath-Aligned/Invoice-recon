@@ -1,5 +1,5 @@
 """SQL repository for reconciliation runs, matches, exceptions, and dashboard metrics."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -504,5 +504,53 @@ class ReconciliationRepository:
                     else 0.0,
                 }
                 for r in top_vendor_rows
+            ],
+        }
+
+    def dashboard_aging(self, as_of: date | None = None) -> dict[str, Any]:
+        """Bucket live unpaid invoices (`open` and `exception`) into CR-24 aging intervals."""
+        labels = ("not yet", "0-30", "31-60", "61-90", "91-120", "120+")
+        ref_date = as_of or date.today()
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(invoices.c.invoice_id, invoices.c.amount, invoices.c.due_date)
+                .where(invoices.c.status.in_(["open", "exception"]))
+                .order_by(invoices.c.invoice_id)
+            ).mappings().all()
+
+        counts = [0] * len(labels)
+        amounts = [0.0] * len(labels)
+        ids: list[list[str]] = [[] for _ in labels]
+        for row in rows:
+            days = (ref_date - row["due_date"]).days
+            if days < 0:
+                idx = 0
+            elif days <= 30:
+                idx = 1
+            elif days <= 60:
+                idx = 2
+            elif days <= 90:
+                idx = 3
+            elif days <= 120:
+                idx = 4
+            else:
+                idx = 5
+            counts[idx] += 1
+            amounts[idx] += float(row["amount"])
+            ids[idx].append(row["invoice_id"])
+
+        return {
+            "as_of": ref_date.isoformat(),
+            "total_unpaid_count": sum(counts),
+            "total_unpaid_amount": round(sum(amounts), 2),
+            "over_90_count": sum(counts[4:]),
+            "buckets": [
+                {
+                    "label": label,
+                    "count": counts[i],
+                    "amount": round(amounts[i], 2),
+                    "invoice_ids": ids[i],
+                }
+                for i, label in enumerate(labels)
             ],
         }
