@@ -28,6 +28,8 @@ GRANTS: list[str] = [
     ),
     "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE reconciliation_matches TO {user}",
     "GRANT SELECT, INSERT, DELETE ON TABLE assistant_messages TO {user}",
+    # Agent drafts are never deleted: approved/rejected rows are the human-review history.
+    "GRANT SELECT, INSERT, UPDATE ON TABLE agent_proposals TO {user}",
     "GRANT SELECT, INSERT ON TABLE audit_logs TO {user}",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {user}",
 ]

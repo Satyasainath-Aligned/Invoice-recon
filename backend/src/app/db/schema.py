@@ -16,6 +16,7 @@ from sqlalchemy import (
     Table,
     Text,
     func,
+    text,
 )
 from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -184,6 +185,40 @@ assistant_messages = Table(
     CheckConstraint("role IN ('user', 'assistant')", name="assistant_role_allowed"),
 )
 Index("ix_assistant_messages_user_id_message_id", assistant_messages.c.user_id, assistant_messages.c.message_id)
+
+# Human-in-the-loop: AI agents may only *draft* actions here. Nothing touches the ledger until a clerk/admin approves.
+agent_proposals = Table(
+    "agent_proposals",
+    metadata,
+    Column("proposal_id", Integer, primary_key=True, autoincrement=True),
+    Column("proposal_type", String(30), nullable=False),
+    Column("status", String(20), nullable=False, server_default="pending"),
+    Column("target_entity_type", String(30), nullable=False),
+    Column("target_entity_id", String(50), nullable=False),
+    Column("payload_json", Text, nullable=False),
+    Column("rationale", Text, nullable=False),
+    Column("created_by_agent", String(60), nullable=False),
+    Column("reviewed_by", Integer, ForeignKey("users.user_id"), nullable=True),
+    Column("reviewed_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(
+        "proposal_type IN ('resolve_exception', 'manual_match', 'vendor_followup')",
+        name="proposal_type_allowed",
+    ),
+    CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="proposal_status_allowed"),
+)
+Index("ix_agent_proposals_status_created_at", agent_proposals.c.status, agent_proposals.c.created_at)
+# At most ONE pending proposal per (type, target): enforced by the database, so a race between two
+# agents drafting the same action cannot create duplicates (partial unique index, SQLite + PostgreSQL).
+Index(
+    "uq_agent_proposals_pending_target",
+    agent_proposals.c.proposal_type,
+    agent_proposals.c.target_entity_type,
+    agent_proposals.c.target_entity_id,
+    unique=True,
+    sqlite_where=text("status = 'pending'"),
+    postgresql_where=text("status = 'pending'"),
+)
 
 
 def show_sql(dialect_name: str = "sqlite") -> str:
