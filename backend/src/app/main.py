@@ -20,6 +20,7 @@ from app.repositories.assistant_repo import AssistantRepository
 from app.repositories.audit_repo import AuditRepository
 from app.repositories.invoice_repo import InvoiceRepository
 from app.repositories.payment_repo import PaymentRepository
+from app.repositories.proposal_repo import ProposalRepository
 from app.repositories.reconciliation_repo import ReconciliationRepository
 from app.repositories.user_repo import UserRepository
 from app.repositories.vendor_repo import VendorRepository
@@ -29,6 +30,7 @@ from app.services.exception_service import ExceptionService
 from app.services.export_service import ExportService
 from app.services.ingestion_service import IngestionService
 from app.services.nyc_open_data import NOTES_PREFIX
+from app.services.proposal_service import ProposalService
 from app.services.reconciliation_service import ReconciliationService
 from app.services.sync_scheduler import RealDataSyncService
 
@@ -68,6 +70,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     audit_repo = AuditRepository(db_engine)
     recon_repo = ReconciliationRepository(db_engine)
     assistant_repo = AssistantRepository(db_engine)
+    proposal_repo = ProposalRepository(db_engine)
 
     app.state.engine = db_engine
     app.state.user_repo = user_repo
@@ -77,6 +80,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     app.state.audit_repo = audit_repo
     app.state.recon_repo = recon_repo
     app.state.assistant_repo = assistant_repo
+    app.state.proposal_repo = proposal_repo
 
     app.state.auth_service = AuthService(user_repo)
     app.state.ingestion_service = IngestionService(
@@ -98,6 +102,16 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         audit_repo=audit_repo,
     )
     app.state.export_service = ExportService(recon_repo=recon_repo)
+    app.state.proposal_service = ProposalService(
+        proposal_repo=proposal_repo,
+        recon_repo=recon_repo,
+        vendor_repo=vendor_repo,
+        invoice_repo=invoice_repo,
+        payment_repo=payment_repo,
+        audit_repo=audit_repo,
+        exception_service=app.state.exception_service,
+        reconciliation_service=app.state.reconciliation_service,
+    )
     app.state.sync_service = RealDataSyncService(
         ingestion_service=app.state.ingestion_service,
         reconciliation_service=app.state.reconciliation_service,

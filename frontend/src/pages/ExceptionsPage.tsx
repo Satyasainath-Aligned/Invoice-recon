@@ -3,6 +3,7 @@ import { Download, Link2 } from "lucide-react";
 import { exceptionsApi } from "../api/exceptionsApi";
 import { Column, DataTable } from "../components/common/DataTable";
 import { ErrorBanner } from "../components/common/ErrorBanner";
+import { ProposalsPanel } from "../components/exceptions/ProposalsPanel";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { ExceptionResolutionModal } from "../components/reconciliation/ExceptionResolutionModal";
 import { ManualMatchModal } from "../components/reconciliation/ManualMatchModal";
@@ -121,6 +122,8 @@ export function ExceptionsPage({ refreshKey = 0 }: { refreshKey?: number }) {
   ];
 
   return (
+    <>
+    <ProposalsPanel canReview={canEdit} onChanged={load} />
     <div className="card">
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
@@ -218,5 +221,6 @@ export function ExceptionsPage({ refreshKey = 0 }: { refreshKey?: number }) {
         />
       )}
     </div>
+    </>
   );
 }
