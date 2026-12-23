@@ -16,7 +16,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("vendors", sa.Column("do_not_contact", sa.Boolean(), nullable=True, server_default=sa.text("0")))
+    op.add_column("vendors", sa.Column("do_not_contact", sa.Boolean(), nullable=True, server_default=sa.false()))
 
 
 def downgrade() -> None:
