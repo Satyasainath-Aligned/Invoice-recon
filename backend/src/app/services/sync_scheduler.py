@@ -67,7 +67,11 @@ class RealDataSyncService:
         retry_base_minutes: int = 15,
         enabled_sources: list[str] | None = None,
         tolerance: float = 0.50,
+        on_synced: Callable[[], dict[str, Any]] | None = None,
     ):
+        # `on_synced` runs after every successful sync (e.g. refresh the assistant's embedding index).
+        # Its failure never fails the sync.
+        self.on_synced = on_synced
         self.ingestion_service = ingestion_service
         self.reconciliation_service = reconciliation_service
         self.audit_repo = audit_repo
@@ -269,6 +273,15 @@ class RealDataSyncService:
                     f"Run #{run['run_id']}: {run['matched_count']} matched, {run['exception_count']} exceptions"
                 ),
             )
+            if self.on_synced is not None:
+                try:
+                    index_result = self.on_synced()
+                    summary["index"] = {
+                        k: index_result.get(k) for k in ("documents", "embedded", "removed", "embedder", "seconds")
+                    }
+                except Exception as index_exc:
+                    logger.warning("Post-sync hook failed: %s", str(index_exc)[:200])
+                    summary["index"] = {"error": str(index_exc)[:160]}
             err_msg = "; ".join(errors) if errors else None
             with self._lock:
                 self._last_run_at = started_at

@@ -33,13 +33,25 @@ class SearchDocsArgs(BaseModel):
     k: int = Field(default=3, ge=1, le=8)
 
 
-class Toolbox:
-    """Read-only tools bound to ReconFlow's live SQL repositories and doc retriever."""
+DATA_KINDS = ("vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview")
 
-    def __init__(self, invoice_repo: Any, recon_repo: Any, retriever: Any):
+
+class SearchDataArgs(BaseModel):
+    query: str = Field(min_length=3, max_length=300)
+    kinds: list[Literal["vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview"]] | None = Field(
+        default=None, max_length=8
+    )
+    k: int = Field(default=5, ge=1, le=10)
+
+
+class Toolbox:
+    """Read-only tools bound to ReconFlow's live SQL repositories, doc retriever and synced-data index."""
+
+    def __init__(self, invoice_repo: Any, recon_repo: Any, retriever: Any, data_index: Any | None = None):
         self.invoice_repo = invoice_repo
         self.recon_repo = recon_repo
         self.retriever = retriever
+        self.data_index = data_index
         self.specs = {
             "count_invoices_by_status": (
                 "Count live invoices for one status (open, matched, exception).",
@@ -67,6 +79,13 @@ class Toolbox:
                 self.search_docs,
             ),
         }
+        if data_index is not None:
+            self.specs["search_data"] = (
+                "Semantic search over the synced data: vendors, invoices, payments, exceptions (with how they were "
+                f"resolved), data-source digests and sync runs. Optional kinds filter: {', '.join(DATA_KINDS)}.",
+                SearchDataArgs,
+                self.search_data,
+            )
 
     def describe(self) -> str:
         return "\n".join(
@@ -124,6 +143,10 @@ class Toolbox:
     def search_docs(self, args: SearchDocsArgs) -> dict[str, Any]:
         chunks = self.retriever.search(args.query, k=args.k)
         return {"extracts": [{"id": c.id, "text": c.text} for c in chunks]}
+
+    def search_data(self, args: SearchDataArgs) -> dict[str, Any]:
+        hits = self.data_index.search(args.query, k=args.k, kinds=args.kinds)
+        return {"extracts": [{"id": h.key, "kind": h.kind, "text": h.text} for h in hits]}
 
     def run(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Validate arguments and run a read-only tool without raising."""

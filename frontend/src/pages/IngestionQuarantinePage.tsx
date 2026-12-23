@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+﻿import React, { useCallback, useEffect, useState } from "react";
 import { pipelineApi } from "../api/pipelineApi";
 import { ErrorBanner } from "../components/common/ErrorBanner";
 import { StatusBadge } from "../components/common/StatusBadge";
@@ -103,7 +103,7 @@ export function IngestionQuarantinePage({ refreshKey = 0 }: { refreshKey?: numbe
                 border: "1px solid var(--border-subtle)",
                 borderRadius: 10,
                 padding: 14,
-                background: "#fbfcfd",
+                background: "var(--bg-subtle)",
               }}
             >
               <div
@@ -146,7 +146,7 @@ export function IngestionQuarantinePage({ refreshKey = 0 }: { refreshKey?: numbe
                   padding: "8px 10px",
                   borderRadius: 6,
                   background: "var(--rose-soft)",
-                  color: "#9f1239",
+                  color: "var(--rose)",
                   fontSize: 12.5,
                   marginBottom: 8,
                 }}

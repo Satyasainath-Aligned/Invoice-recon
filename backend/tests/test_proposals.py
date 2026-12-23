@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, select, text
 
 from app.db.schema import agent_proposals, audit_logs, vendors
@@ -353,7 +354,8 @@ def test_migration_upgrades_downgrades_and_reupgrades(tmp_path, monkeypatch):
     command.upgrade(cfg, "head")
     assert "agent_proposals" in inspect(engine).get_table_names()
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "m33proposals"
+        head = ScriptDirectory.from_config(cfg).get_current_head()  # whatever the newest migration is
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == head
     engine.dispose()
 
 

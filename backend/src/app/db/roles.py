@@ -30,6 +30,8 @@ GRANTS: list[str] = [
     "GRANT SELECT, INSERT, DELETE ON TABLE assistant_messages TO {user}",
     # Agent drafts are never deleted: approved/rejected rows are the human-review history.
     "GRANT SELECT, INSERT, UPDATE ON TABLE agent_proposals TO {user}",
+    # Derived embedding corpus: rebuilt from the ledger, so stale rows are deleted on re-index.
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE rag_documents TO {user}",
     "GRANT SELECT, INSERT ON TABLE audit_logs TO {user}",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {user}",
 ]

@@ -14,6 +14,7 @@ from app.api.v1.sync import router as sync_router
 from app.api.v1.vendors import router as vendors_router
 from app.api.v1.briefing import router as briefing_router
 from app.api.v1.proposals import router as proposals_router
+from app.api.v1.rag import router as rag_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth_router)
@@ -29,3 +30,4 @@ api_router.include_router(assistant_router)
 api_router.include_router(sync_router)
 api_router.include_router(briefing_router)
 api_router.include_router(proposals_router)
+api_router.include_router(rag_router)

@@ -81,6 +81,7 @@ def ask_assistant(
         invoice_repo=request.app.state.invoice_repo,
         recon_repo=request.app.state.recon_repo,
         retriever=request.app.state.retriever,
+        data_index=getattr(request.app.state, "rag_service", None),
     )
 
     try:

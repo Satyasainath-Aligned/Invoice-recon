@@ -21,6 +21,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.repositories.invoice_repo import InvoiceRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.proposal_repo import ProposalRepository
+from app.repositories.rag_repo import RagRepository
 from app.repositories.reconciliation_repo import ReconciliationRepository
 from app.repositories.user_repo import UserRepository
 from app.repositories.vendor_repo import VendorRepository
@@ -31,6 +32,7 @@ from app.services.export_service import ExportService
 from app.services.ingestion_service import IngestionService
 from app.services.nyc_open_data import NOTES_PREFIX
 from app.services.proposal_service import ProposalService
+from app.services.rag_index_service import RagIndexService
 from app.services.reconciliation_service import ReconciliationService
 from app.services.sync_scheduler import RealDataSyncService
 
@@ -112,11 +114,15 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         exception_service=app.state.exception_service,
         reconciliation_service=app.state.reconciliation_service,
     )
+    app.state.rag_repo = RagRepository(db_engine)
+    app.state.rag_service = RagIndexService(app.state.rag_repo)
     app.state.sync_service = RealDataSyncService(
         ingestion_service=app.state.ingestion_service,
         reconciliation_service=app.state.reconciliation_service,
         audit_repo=audit_repo,
         watermark_provider=lambda: invoice_repo.latest_due_date_for_notes_prefix(NOTES_PREFIX),
+        # Each sync changes the data the assistant reasons about, so refresh its embedding index right after.
+        on_synced=app.state.rag_service.sync,
     )
     app.state.retriever = Retriever(docs_dir=DEFAULT_DOCS_DIR)
 

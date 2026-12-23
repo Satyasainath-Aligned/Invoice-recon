@@ -103,6 +103,23 @@ class AnthropicLLM:
         return Reply(text, msg.model, msg.usage.input_tokens, msg.usage.output_tokens)
 
 
+def _last_json_object(text: str) -> str:
+    """The last complete top-level JSON object in `text` that is an agent step ("tool" or "answer"), or ''."""
+    import json
+
+    decoder, found, i = json.JSONDecoder(strict=False), "", text.find("{")
+    while i != -1:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict) and ("tool" in obj or "answer" in obj):
+            found = text[i:end]
+        i = text.find("{", end)
+    return found
+
+
 class OpenAICompatibleLLM:
     def __init__(self, model: str, base_url: str | None):
         from openai import OpenAI
@@ -127,12 +144,35 @@ class OpenAICompatibleLLM:
             "max_tokens": max_tokens,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
-        if "json" in system.lower():
+        reasoning_model = "gpt-oss" in self.name.lower()
+        if reasoning_model:
+            # Reasoning models spend max_tokens on hidden reasoning first; a small cap leaves an empty reply.
+            # Strict JSON mode is skipped: the prompt already demands JSON and the agent parses it tolerantly.
+            kwargs["max_tokens"] = max(max_tokens, 2000)
+        elif "json" in system.lower():
             kwargs["response_format"] = {"type": "json_object"}
-        r = self.client.chat.completions.create(**kwargs)
+        try:
+            r = self.client.chat.completions.create(**kwargs)
+        except Exception as err:  # strict JSON mode can reject a reply the model got slightly wrong
+            from openai import BadRequestError
+
+            if not isinstance(err, BadRequestError) or "response_format" not in kwargs:
+                raise
+            body = getattr(err, "body", None)
+            failed = (body.get("error", {}) if isinstance(body, dict) else {}).get("failed_generation")
+            if isinstance(failed, str) and failed.strip():
+                # Providers return the rejected text; the agent's own tolerant parser can still use or reject it.
+                return Reply(failed, self.name, None, None)
+            kwargs.pop("response_format")
+            r = self.client.chat.completions.create(**kwargs)
         usage = r.usage
+        message = r.choices[0].message
+        content = message.content or ""
+        if not content.strip():
+            # Some reasoning models leave `content` empty and put the final JSON at the end of `reasoning`.
+            content = _last_json_object(getattr(message, "reasoning", None) or "")
         return Reply(
-            r.choices[0].message.content or "",
+            content,
             r.model,
             usage.prompt_tokens if usage else None,
             usage.completion_tokens if usage else None,
