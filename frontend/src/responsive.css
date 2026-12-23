@@ -5,8 +5,8 @@
   display: none;
 }
 
-/* Never let a stray wide element create sideways page scroll. */
-html,
+/* Never let a stray wide element create sideways page scroll. Set on body only: adding html too
+   turns body into its own scroll container, and the landing page's smooth scroll stops working. */
 body {
   overflow-x: hidden;
 }
