@@ -78,6 +78,50 @@ def test_retriever_exact_id_intent_kind_filter_and_embedder_failure():
     assert retriever.search("INV-100", k=1)[0].key == "invoice:INV-100"
 
 
+# ---------------------------------------------------------------- chroma vector store
+
+
+def test_vectors_live_in_chroma_and_follow_adds_updates_and_deletes(index, db_engine):
+    first = index.sync()
+    status = index.status()
+    assert status["vector_store"] == "chroma" and status["vector_store_warning"] is None
+    assert status["chroma_documents"] == first["documents"]
+    assert index.search("which invoices are overdue", k=3)  # dense side answers through Chroma
+
+    assert index.sync()["embedded"] == 0  # unchanged data: nothing is written again
+
+    with db_engine.begin() as conn:
+        conn.execute(invoices.update().where(invoices.c.invoice_id == "INV-002").values(notes="Vendor called about a late fee", updated_at=_later()))
+        conn.execute(text("DELETE FROM exceptions"))
+    second = index.sync()
+    assert second["removed"] > 0
+    assert index.status()["chroma_documents"] == second["documents"]  # deletes propagated, no duplicates
+
+
+def test_chroma_is_rebuilt_from_the_table_when_its_folder_is_lost(index, tmp_path, monkeypatch):
+    first = index.sync()
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(tmp_path / "fresh-chroma"))  # as if database/chroma was wiped
+    restarted = RagIndexService(index.repo, HashingEmbedder(), min_refresh_seconds=0)
+    restarted.ensure_fresh(force=True)
+    assert restarted.status()["chroma_documents"] == first["documents"]
+    assert restarted.search("INV-002", k=1)[0].key == "invoice:INV-002"
+
+
+def test_database_mode_keeps_vectors_in_memory_only(index, monkeypatch):
+    monkeypatch.setenv("RAG_VECTOR_STORE", "database")
+    svc = RagIndexService(index.repo, HashingEmbedder(), min_refresh_seconds=0)
+    svc.sync()
+    assert svc.status()["vector_store"] == "database" and svc.search("INV-002", k=1)
+
+
+def test_embedder_switch_uses_a_separate_chroma_collection(index):
+    index.sync()
+    other = RagIndexService(index.repo, HashingEmbedder(128), min_refresh_seconds=0)
+    other.sync()
+    assert index._chroma.collection_name != other._chroma.collection_name
+    assert index._chroma.count() > 0 and other._chroma.count() > 0
+
+
 # ---------------------------------------------------------------- indexing
 
 

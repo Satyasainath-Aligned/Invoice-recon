@@ -18,6 +18,12 @@ def _offline_ai(monkeypatch) -> None:
     monkeypatch.setenv("EMBEDDING_PROVIDER", "hashing")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_chroma(tmp_path, monkeypatch) -> None:
+    """Every test gets its own Chroma folder, so tests never touch (or share) the real database/chroma."""
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(tmp_path / "chroma"))
+
+
 @pytest.fixture()
 def db_engine(tmp_path, monkeypatch) -> Generator[Engine, None, None]:
     """Create a fresh per-test SQLite database with the full schema applied."""
