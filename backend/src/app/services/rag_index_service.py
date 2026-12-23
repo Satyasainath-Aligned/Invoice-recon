@@ -273,11 +273,19 @@ class RagIndexService:
         self._last_attempt = 0.0
         self._last_result: dict[str, Any] | None = None
         self._last_error: str | None = None
+        self._embedder_error: str | None = None
 
     @property
     def embedder(self) -> Embedder:
         if self._embedder is None:
-            self._embedder = get_embedder()
+            try:
+                self._embedder = get_embedder()
+            except Exception as exc:  # misconfigured provider: keep the assistant working on the offline embedder
+                from recon_ml.llm.embeddings import HashingEmbedder
+
+                self._embedder_error = f"{type(exc).__name__}: {exc}"[:300]
+                logger.warning("embedding provider unavailable, using offline hashing embedder: %s", self._embedder_error)
+                self._embedder = HashingEmbedder()
         return self._embedder
 
     # ------------------------------------------------------------ indexing
@@ -399,4 +407,5 @@ class RagIndexService:
             "in_memory_documents": len(self._retriever) if self._retriever else 0,
             "last_result": self._last_result,
             "last_error": self._last_error,
+            "embedder_warning": self._embedder_error,
         }

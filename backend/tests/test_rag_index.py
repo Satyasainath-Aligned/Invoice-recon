@@ -322,6 +322,87 @@ def test_retriever_stays_correct_with_many_irrelevant_documents():
     assert r.search("zzzz qqqq", k=3) == [] or all(h.score > 0 for h in r.search("zzzz qqqq", k=3))
 
 
+@pytest.fixture()
+def fake_embeddings_server():
+    """A local OpenAI-compatible /v1/embeddings endpoint (no network, no key): out-of-order items, one 500, un-normalised."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    state = {"requests": 0, "inputs": 0, "fail_first": True}
+    inner = HashingEmbedder(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_a):  # keep test output quiet
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state["requests"] += 1
+            if state["fail_first"]:
+                state["fail_first"] = False
+                self.send_response(500)
+                self.end_headers()
+                return
+            vectors = [[3.0 * x for x in v] for v in inner.embed(body["input"])]  # deliberately not unit length
+            state["inputs"] += len(vectors)
+            data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)][::-1]
+            payload = json.dumps({"object": "list", "data": data, "model": body["model"], "usage": {"prompt_tokens": 1, "total_tokens": 1}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/v1", state
+    server.shutdown()
+
+
+def test_openai_compatible_embedder_end_to_end_against_a_local_endpoint(fake_embeddings_server, index, monkeypatch):
+    from recon_ml.llm.embeddings import OpenAICompatibleEmbedder
+
+    url, state = fake_embeddings_server
+    monkeypatch.setenv("EMBEDDING_API_KEY", "test-key")
+    emb = OpenAICompatibleEmbedder("fake-embed-1", url, batch_size=16, max_retries=3)
+
+    vecs = emb.embed(["alpha", "beta", "gamma"])
+    assert state["requests"] == 2  # first request got a 500 and was retried by the client
+    assert len(vecs) == 3 and emb.dim == 32 and emb.name == "openai:fake-embed-1"
+    assert all(math.isclose(math.sqrt(sum(x * x for x in v)), 1.0, rel_tol=1e-6) for v in vecs)  # normalised
+    expected = HashingEmbedder(32).embed(["alpha"])[0]  # response order restored from `index`
+    assert all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(vecs[0], expected))
+
+    service = RagIndexService(index.repo, emb, min_refresh_seconds=0)
+    result = service.sync()
+    assert result["embedder"] == "openai:fake-embed-1" and result["embedded"] == result["documents"]
+    assert state["inputs"] >= result["documents"]  # batched, every document sent exactly once
+    assert service.status()["semantic"] is True
+    assert {h.kind for h in service.search("Zen Office", k=3)} & {"vendor", "invoice"}
+    assert service.sync()["embedded"] == 0  # incremental with a remote embedder too: no API calls when nothing changed
+
+
+def test_unreachable_embedding_api_degrades_to_keyword_search_instead_of_failing(index):
+    from recon_ml.llm.embeddings import OpenAICompatibleEmbedder
+
+    index.sync()  # index built earlier with the offline embedder
+    dead = OpenAICompatibleEmbedder("m", "http://127.0.0.1:9/v1", timeout=1.0, max_retries=0)
+    service = RagIndexService(index.repo, dead, min_refresh_seconds=0)
+    service.ensure_fresh(force=True)  # must not raise even though every embedding call fails
+    assert service.status()["last_error"]
+    assert service.search("INV-001", k=3) == []  # nothing indexed under the new embedder yet, and no crash
+
+
+def test_misconfigured_embedding_provider_falls_back_to_offline_and_reports_it(index, monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    service = RagIndexService(index.repo, None, min_refresh_seconds=0)
+    status = service.status()
+    assert status["embedder"].startswith("hashing") and "EMBEDDING_MODEL" in status["embedder_warning"]
+    assert service.sync()["embedded"] > 0
+
+
 def test_rag_documents_table_in_runtime_grants():
     from app.db.roles import GRANTS
 

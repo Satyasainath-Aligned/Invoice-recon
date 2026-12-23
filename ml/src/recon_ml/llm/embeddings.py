@@ -120,12 +120,14 @@ class HashingEmbedder:
 class OpenAICompatibleEmbedder:
     """Neural embeddings via an OpenAI-compatible ``/embeddings`` endpoint."""
 
-    def __init__(self, model: str, base_url: str | None, batch_size: int = 64):
+    def __init__(self, model: str, base_url: str | None, batch_size: int = 64, timeout: float = 30.0, max_retries: int = 4):
         from openai import OpenAI
 
         if not model:
             raise RuntimeError("Set EMBEDDING_MODEL in .env for EMBEDDING_PROVIDER=openai")
         self.client = OpenAI(
+            timeout=timeout,  # a stalled provider must not hang a request or a sync for the SDK default of 10 minutes
+            max_retries=max_retries,  # 429/5xx are retried with backoff by the SDK
             base_url=base_url or None,
             api_key=(
                 os.environ.get("EMBEDDING_API_KEY")
