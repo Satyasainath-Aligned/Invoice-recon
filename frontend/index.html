@@ -14,7 +14,7 @@
         try {
           var t = localStorage.getItem("reconflow_theme");
           if (t !== "light" && t !== "dark") {
-            t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+            t = "dark"; // Signal is dark-first
           }
           document.documentElement.setAttribute("data-theme", t);
           document.documentElement.style.colorScheme = t;

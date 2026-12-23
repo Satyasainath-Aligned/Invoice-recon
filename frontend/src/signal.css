@@ -1,0 +1,367 @@
+/* Signal: a dark-first command-center look. Loaded last, so it re-skins the app through the
+   existing colour variables and adds glass surfaces, status glow and the landing-page motion. */
+
+:root {
+  --signal-violet: #7f77dd;
+  --signal-teal: #5dcaa5;
+  --signal-coral: #f09595;
+  --signal-glow: 0 0 0 1px rgba(127, 119, 221, 0.25), 0 8px 32px rgba(83, 74, 183, 0.18);
+}
+
+/* Light mode keeps the Signal accent so the two themes feel like one product. */
+:root[data-theme="light"] {
+  --accent-primary: #534ab7;
+  --accent-hover: #3c3489;
+  --accent-soft: #eeedfe;
+}
+
+:root[data-theme="dark"] {
+  --bg-canvas: #0b0f1a;
+  --bg-surface: rgba(20, 26, 44, 0.72);
+  --bg-subtle: rgba(36, 44, 72, 0.6);
+  --border-subtle: rgba(148, 163, 255, 0.14);
+  --border-strong: rgba(148, 163, 255, 0.28);
+  --text-primary: #eceffa;
+  --text-secondary: #b6bfd8;
+  --text-muted: #8c97b3;
+  --accent-primary: #8b84e6;
+  --accent-hover: #b1abf2;
+  --accent-soft: rgba(127, 119, 221, 0.16);
+  --emerald: #5dcaa5;
+  --emerald-soft: rgba(93, 202, 165, 0.12);
+  --rose: #f09595;
+  --rose-soft: rgba(240, 149, 149, 0.12);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 60px rgba(2, 4, 12, 0.6);
+}
+
+/* Ambient glow behind the whole app. */
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(127, 119, 221, 0.16), transparent 60%),
+    radial-gradient(700px 420px at 0% 100%, rgba(93, 202, 165, 0.1), transparent 60%),
+    var(--bg-canvas);
+  background-attachment: fixed;
+}
+
+/* Glass surfaces. */
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .landing-feature-card,
+:root[data-theme="dark"] .landing-step-card,
+:root[data-theme="dark"] .landing-match-card,
+:root[data-theme="dark"] .modal,
+:root[data-theme="dark"] .auth-card {
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .landing-feature-card,
+:root[data-theme="dark"] .landing-step-card {
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+:root[data-theme="dark"] .card:hover {
+  border-color: var(--border-strong);
+}
+
+/* Live status glow on badges and the nav indicator. */
+:root[data-theme="dark"] .badge-matched,
+:root[data-theme="dark"] .badge-high {
+  box-shadow: 0 0 14px -4px currentColor;
+}
+:root[data-theme="dark"] .nav-item.active {
+  box-shadow: inset 2px 0 0 var(--accent-primary), 0 0 24px -10px var(--accent-primary);
+}
+:root[data-theme="dark"] .btn-primary {
+  background: linear-gradient(180deg, #8b84e6, #6a62cf);
+  border-color: transparent;
+  color: #0b0f1a;
+  box-shadow: 0 6px 20px -6px rgba(127, 119, 221, 0.7);
+}
+:root[data-theme="dark"] .btn-primary:hover {
+  background: linear-gradient(180deg, #a19bef, #7a72dc);
+}
+
+/* ---------- Landing page ---------- */
+.landing-page {
+  position: relative;
+  --scroll: 0;
+  --scroll-y: 0px;
+  overflow-x: clip;
+}
+.landing-nav {
+  background: color-mix(in srgb, var(--bg-canvas) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+:root[data-theme="dark"] .landing-hero,
+:root[data-theme="dark"] .landing-band,
+:root[data-theme="dark"] .landing-page {
+  background: transparent;
+}
+.landing-band {
+  background: transparent;
+}
+.landing-hero {
+  position: relative;
+  padding-top: 96px;
+}
+
+/* Scroll progress bar. */
+.landing-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 50;
+  transform-origin: 0 50%;
+  transform: scaleX(var(--scroll));
+  background: linear-gradient(90deg, var(--signal-violet), var(--signal-teal));
+}
+
+/* Aurora that drifts as you scroll. */
+.landing-aurora {
+  position: fixed;
+  inset: -20% -10% auto -10%;
+  height: 80vh;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(40% 50% at 70% 30%, rgba(127, 119, 221, 0.28), transparent 70%),
+    radial-gradient(35% 45% at 25% 60%, rgba(93, 202, 165, 0.16), transparent 70%);
+  filter: blur(30px);
+  transform: translate3d(0, calc(var(--scroll-y) * -0.18), 0);
+  will-change: transform;
+}
+:root[data-theme="light"] .landing-aurora {
+  opacity: 0.45;
+}
+.landing-page > *:not(.landing-aurora):not(.landing-progress) {
+  position: relative;
+  z-index: 1;
+}
+.landing-nav {
+  position: sticky;
+}
+
+.landing-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+}
+.landing-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal-teal);
+  box-shadow: 0 0 0 0 rgba(93, 202, 165, 0.6);
+  animation: landing-pulse 2s infinite;
+}
+@keyframes landing-pulse {
+  70% {
+    box-shadow: 0 0 0 9px rgba(93, 202, 165, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(93, 202, 165, 0);
+  }
+}
+
+/* Headline: words rise out of a mask, one after another. */
+.landing-title {
+  font-size: clamp(2.3rem, 4.6vw, 3.9rem);
+  line-height: 1.06;
+}
+.landing-word {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+}
+.landing-word > span {
+  display: inline-block;
+  transform: translateY(110%);
+  animation: landing-rise 0.85s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes landing-rise {
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* Generic scroll reveal. */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.8s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+[data-reveal].is-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Hero card floats and drifts against the scroll. */
+.landing-hero-visual {
+  transform: translate3d(0, calc(var(--scroll-y) * 0.12), 0);
+}
+.landing-match-card {
+  animation: landing-float 7s ease-in-out infinite;
+}
+@keyframes landing-float {
+  50% {
+    transform: translateY(-10px) rotate(-0.6deg);
+  }
+}
+.landing-connector-dot {
+  animation: landing-flow 2.4s ease-in-out infinite;
+}
+@keyframes landing-flow {
+  50% {
+    transform: scale(1.5);
+    box-shadow: 0 0 18px var(--signal-teal);
+  }
+}
+
+/* Marquee. */
+.landing-hero {
+  padding-bottom: 132px;
+}
+.landing-page > .landing-marquee {
+  z-index: 2;
+  background: var(--bg-canvas);
+  overflow: hidden;
+  border-block: 1px solid var(--border-subtle);
+  padding: 16px 0;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.landing-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 44px;
+  animation: landing-marquee 38s linear infinite;
+}
+.landing-marquee:hover .landing-marquee-track {
+  animation-play-state: paused;
+}
+.landing-marquee-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.landing-marquee-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal-violet);
+}
+@keyframes landing-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Stats. */
+.landing-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.landing-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 22px 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-surface);
+}
+.landing-stat-num {
+  font-size: clamp(2rem, 3.6vw, 2.8rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  background: linear-gradient(90deg, var(--signal-violet), var(--signal-teal));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.landing-stat-label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Pipeline: a line that draws itself with scroll progress. */
+.landing-pipeline-grid {
+  position: relative;
+}
+.landing-pipeline-line {
+  position: absolute;
+  top: -14px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--border-subtle);
+}
+.landing-pipeline-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 50%;
+  transform: scaleX(clamp(0, calc((var(--scroll) - 0.18) * 3.2), 1));
+  background: linear-gradient(90deg, var(--signal-violet), var(--signal-teal));
+  box-shadow: 0 0 12px var(--signal-violet);
+}
+.landing-step-card:hover,
+.landing-feature-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--border-strong);
+  box-shadow: var(--signal-glow);
+}
+
+.landing-cta-banner {
+  background: linear-gradient(120deg, #26215c, #1b3f4a);
+  border: 1px solid rgba(148, 163, 255, 0.2);
+}
+
+@media (max-width: 860px) {
+  .landing-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .landing-pipeline-line {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-word > span {
+    animation: none;
+    transform: none;
+  }
+  [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .landing-marquee-track,
+  .landing-match-card,
+  .landing-connector-dot,
+  .landing-live-dot,
+  .landing-aurora {
+    animation: none;
+    transform: none;
+  }
+}
