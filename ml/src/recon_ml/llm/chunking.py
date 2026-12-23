@@ -1,12 +1,17 @@
-"""Split Markdown documentation into title-prefixed, overlapping chunks (Module 20)."""
+"""Split Markdown documentation and resolved exceptions into searchable chunks (Modules 20-23)."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from recon_ml.llm.guardrails import redact_pii
 
 APP_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_DOCS_DIR = APP_ROOT / "docs"
+RESOLVED_EXCEPTION_STATUSES = frozenset({"resolved", "dismissed"})
 
 
 @dataclass(frozen=True)
@@ -16,10 +21,19 @@ class Chunk:
     text: str
 
 
-def load_docs(folder: Path = DEFAULT_DOCS_DIR) -> dict[str, str]:
+def _doc_key(path: Path, folder: Path) -> str:
+    """Return a backward-compatible, regex-safe doc key for top-level and nested docs."""
+    return path.relative_to(folder).with_suffix("").as_posix().replace("/", "-")
+
+
+def _iter_markdown_files(folder: Path) -> list[Path]:
     if not folder.exists():
-        return {}
-    return {p.stem: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.md"))}
+        return []
+    return sorted(folder.rglob("*.md"), key=lambda p: p.relative_to(folder).as_posix())
+
+
+def load_docs(folder: Path = DEFAULT_DOCS_DIR) -> dict[str, str]:
+    return {_doc_key(p, folder): p.read_text(encoding="utf-8") for p in _iter_markdown_files(folder)}
 
 
 def _normalize_line(line: str) -> str:
@@ -78,11 +92,43 @@ def build_chunks(folder: Path = DEFAULT_DOCS_DIR) -> list[Chunk]:
     return [c for doc, text in load_docs(folder).items() for c in chunk_markdown(doc, text)]
 
 
+def build_exception_chunks(rows: Iterable[Mapping[str, Any]]) -> list[Chunk]:
+    """Turn resolved/dismissed exceptions into PII-redacted searchable chunks (`exc#<id>`)."""
+    chunks: list[Chunk] = []
+    for row in rows:
+        status = row.get("status")
+        if status is not None and str(status).strip().lower() not in RESOLVED_EXCEPTION_STATUSES:
+            continue
+        exc_id = row.get("exception_id")
+        if exc_id is None or str(exc_id).strip() == "":
+            continue
+
+        category = str(row.get("category") or "unknown").strip()
+        detail = str(row.get("detail") or "").strip()
+        note = str(row.get("resolution_note") or "").strip()
+        if not detail and not note:
+            continue
+
+        parts = [f"Resolved Exception #{exc_id} ({category})"]
+        invoice_id = row.get("invoice_id")
+        payment_id = row.get("payment_id")
+        if invoice_id:
+            parts.append(f"Invoice: {invoice_id}")
+        if payment_id:
+            parts.append(f"Payment: {payment_id}")
+        if detail:
+            parts.append(f"Detail: {detail}")
+        if note:
+            parts.append(f"Resolution: {note}")
+
+        clean_text, _redacted = redact_pii(" | ".join(parts))
+        chunks.append(Chunk(id=f"exc#{exc_id}", doc="exc", text=clean_text))
+    return chunks
+
+
 def docs_fingerprint(folder: Path = DEFAULT_DOCS_DIR) -> tuple[tuple[str, int, int], ...]:
-    if not folder.exists():
-        return ()
     entries = []
-    for p in sorted(folder.glob("*.md")):
+    for p in _iter_markdown_files(folder):
         st = p.stat()
-        entries.append((p.name, st.st_mtime_ns, st.st_size))
+        entries.append((p.relative_to(folder).as_posix(), st.st_mtime_ns, st.st_size))
     return tuple(entries)
