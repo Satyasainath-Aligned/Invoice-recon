@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { CheckCircle2, Landmark } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
+import { BrandMark } from "../components/BrandMark";
 import { Link, useNavigate } from "react-router-dom";
 import { ErrorBanner } from "../components/common/ErrorBanner";
 import { useAuth } from "../context/AuthContext";
@@ -46,7 +47,7 @@ export function RegisterPage() {
         <div className="auth-card">
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
             <div className="brand-icon">
-              <Landmark size={17} />
+              <BrandMark size={30} />
             </div>
             <span style={{ fontSize: 18, fontWeight: 700 }}>ReconFlow</span>
           </div>

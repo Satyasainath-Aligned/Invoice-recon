@@ -6,11 +6,11 @@ import {
   ArrowRight,
   FileText,
   FileWarning,
-  Landmark,
   LogIn,
   ShieldCheck,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { BrandMark } from "../components/BrandMark";
 import { ThemeToggle } from "../components/common/ThemeToggle";
 import { useAuth } from "../context/AuthContext";
 
@@ -57,7 +57,7 @@ export function LandingPage() {
         <div className="landing-container landing-nav-inner">
           <Link to="/" className="landing-brand">
             <div className="brand-icon">
-              <Landmark size={17} />
+              <BrandMark size={30} />
             </div>
             <span>ReconFlow</span>
           </Link>
