@@ -292,6 +292,46 @@ class RagRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    RANK_METRICS = ("open_exceptions", "total_exceptions", "invoice_count", "invoice_amount", "unpaid_amount")
+
+    def rank_vendors(self, metric: str, limit: int = 5, origin: str | None = None) -> list[dict[str, Any]]:
+        """Exact, deterministic vendor ranking (the 'who has the most...' questions retrieval cannot answer)."""
+        if metric not in self.RANK_METRICS:
+            raise ValueError(f"unknown metric: {metric}")
+        if metric in ("open_exceptions", "total_exceptions"):
+            counted = (
+                exceptions.c.status.in_(("open", "under_review")) if metric == "open_exceptions" else exceptions.c.exception_id.is_not(None)
+            )
+            value = func.count(exceptions.c.exception_id).filter(counted)
+            stmt = (
+                select(vendors.c.vendor_id, vendors.c.name, value.label("value"))
+                .select_from(
+                    vendors.join(invoices, invoices.c.vendor_id == vendors.c.vendor_id).join(
+                        exceptions, exceptions.c.invoice_id == invoices.c.invoice_id
+                    )
+                )
+            )
+        else:
+            if metric == "invoice_count":
+                value = func.count(invoices.c.invoice_id)
+            elif metric == "invoice_amount":
+                value = func.coalesce(func.sum(invoices.c.amount), 0)
+            else:  # unpaid_amount: invoices not yet matched to a payment
+                value = func.coalesce(func.sum(case((invoices.c.status != "matched", invoices.c.amount), else_=0)), 0)
+            stmt = select(vendors.c.vendor_id, vendors.c.name, value.label("value")).select_from(
+                vendors.join(invoices, invoices.c.vendor_id == vendors.c.vendor_id)
+            )
+        if origin:
+            stmt = stmt.where(invoices.c.origin == origin)
+        stmt = stmt.group_by(vendors.c.vendor_id, vendors.c.name).having(value > 0)
+        stmt = stmt.order_by(value.desc(), vendors.c.name).limit(max(1, min(int(limit), 20)))
+        with self.engine.connect() as conn:
+            rows = conn.execute(stmt).all()
+        return [
+            {"vendor_id": r.vendor_id, "id": f"vendor:{r.vendor_id}", "name": r.name, "value": round(float(r.value), 2)}
+            for r in rows
+        ]
+
     def stats(self) -> dict[str, Any]:
         with self.engine.connect() as conn:
             per_kind = {

@@ -106,7 +106,7 @@ def _vendors(repo: RagRepository, cap: int) -> Iterable[DataDoc]:
         parts = [
             f"Vendor '{v['name']}' (vendor id {v['vendor_id']}).",
             f"{v['invoice_count']} invoice(s) totalling {_money(v['total_amount'])}, average {_money(v['avg_amount'])}.",
-            f"Status: {v['matched_count'] or 0} matched, {v['open_count'] or 0} open, {v['exception_count'] or 0} in exception.",
+            f"Status counts: matched={v['matched_count'] or 0}, open={v['open_count'] or 0}, exception={v['exception_count'] or 0}.",
         ]
         if v["first_due"]:
             parts.append(f"Invoice due dates run {v['first_due']} to {v['last_due']}.")
@@ -157,13 +157,27 @@ def _payments(repo: RagRepository, cap: int) -> Iterable[DataDoc]:
         )
 
 
+# Plain-language meaning of each category, so a question phrased in everyday words finds the right kind of
+# exception (a bare label like "value_mismatch" shares no vocabulary with "the amount paid is different").
+_CATEGORY_GLOSS = {
+    "missing_payment": "Meaning: the invoice is unpaid, no bank payment has been received for it yet.",
+    "unknown_reference": "Meaning: a bank payment references an invoice that does not exist (orphan payment).",
+    "reference_format": "Meaning: the payment reference is malformed or in the wrong format and could not be linked.",
+    "value_mismatch": "Meaning: the amount paid differs from the amount invoiced (underpaid or overpaid).",
+    "duplicate": "Meaning: the invoice was paid twice, a duplicate or repeated payment.",
+    "name_mismatch": "Meaning: the payer name does not match the vendor name on the invoice.",
+}
+
+
 @register_builder
 def _exceptions(repo: RagRepository, cap: int) -> Iterable[DataDoc]:
     for r in repo.exception_docs(cap):
         parts = [
             f"Exception #{r['exception_id']} ({r['category']}, {r['severity']} severity, status {r['status']}).",
+            _CATEGORY_GLOSS.get(r["category"], ""),
             _clip(r["detail"], 320),
         ]
+        parts = [p for p in parts if p]
         refs = [x for x in (f"invoice {r['invoice_id']}" if r["invoice_id"] else "", f"payment {r['payment_id']}" if r["payment_id"] else "") if x]
         if refs:
             parts.append("Involves " + " and ".join(refs) + ".")
@@ -190,7 +204,7 @@ def _sources(repo: RagRepository, _cap: int) -> Iterable[DataDoc]:
             f"Data source {_pretty_source(s['origin'])}: {_clip(_source_info(s['origin']).get('description'), 220)} "
             f"{s['invoice_count']} invoices from {s['vendor_count']} vendor(s), "
             f"total {_money(s['total_amount'])}, average {_money(s['avg_amount'])}, largest {_money(s['max_amount'])}. "
-            f"Status: {s['matched_count'] or 0} matched, {s['open_count'] or 0} open, {s['exception_count'] or 0} exception "
+            f"Status counts: matched={s['matched_count'] or 0}, open={s['open_count'] or 0}, exception={s['exception_count'] or 0} "
             f"({rate:.1f}% exception rate). Due dates {s['first_due']} to {s['last_due']}. "
             f"Last ingested {str(s['last_ingested'])[:19]}. Exception categories seen: {cats}.",
             {"origin": s["origin"]},
@@ -357,6 +371,9 @@ class RagIndexService:
             return []
         wanted = {x for x in (kinds or []) if x in KINDS} or None
         return retriever.search(query, k=k, kinds=wanted)
+
+    def rank_vendors(self, metric: str, limit: int = 5, origin: str | None = None) -> list[dict[str, Any]]:
+        return self.repo.rank_vendors(metric, limit, origin)
 
     def status(self) -> dict[str, Any]:
         stats = self.repo.stats()

@@ -28,9 +28,12 @@ DEFAULT_DIM = 384
 # Canonical concepts: any token on the right also fires the concept token on the left.
 _SYNONYMS: dict[str, tuple[str, ...]] = {
     "concept_late": ("late", "overdue", "pastdue", "delinquent", "delayed", "outstanding", "arrears"),
-    "concept_unpaid": ("unpaid", "missing", "nopayment", "unsettled", "open", "pending"),
-    "concept_mismatch": ("mismatch", "discrepancy", "differs", "difference", "variance", "short", "over", "wrong"),
-    "concept_duplicate": ("duplicate", "duplicated", "twice", "repeat", "double", "dupe"),
+    "concept_unpaid": ("unpaid", "missing", "nopayment", "unsettled", "open", "pending", "nobody", "never", "yet"),
+    "concept_mismatch": (
+        "mismatch", "mismatched", "discrepancy", "differs", "differ", "differing", "difference", "diff", "variance",
+        "short", "over", "wrong", "versus", "vs", "unequal", "disagree",
+    ),
+    "concept_duplicate": ("duplicate", "duplicated", "twice", "repeat", "repeated", "double", "dupe", "again"),
     "concept_orphan": ("orphan", "unknown", "unmatched", "unlinked", "stray", "unreferenced"),
     "concept_fix": ("resolved", "fixed", "corrected", "settled", "cleared", "closed", "dismissed"),
     "concept_vendor": ("vendor", "supplier", "payee", "counterparty", "contractor"),
@@ -73,19 +76,23 @@ class HashingEmbedder:
 
     def __init__(self, dim: int = DEFAULT_DIM):
         self.dim = dim
-        self.name = f"hashing-v1-{dim}"
+        self.name = f"hashing-v2-{dim}"
 
     def _features(self, text: str) -> dict[str, float]:
         lowered = text.lower()
         tokens = [t for t in _TOKEN.findall(lowered)]
-        words = [_stem(t) for t in tokens if t not in STOP]
+        kept = [t for t in tokens if t not in STOP]
+        words = [_stem(t) for t in kept]
         feats: dict[str, float] = {}
 
         def add(key: str, weight: float) -> None:
             feats[key] = feats.get(key, 0.0) + weight
 
-        for w in words:
+        for raw, w in zip(kept, words):
             add(f"w:{w}", 1.0)
+            # the lexicon lists surface forms, so look a token up both as written and stemmed
+            for concept in dict.fromkeys(_TOKEN_TO_CONCEPTS.get(raw, []) + _TOKEN_TO_CONCEPTS.get(w, [])):
+                add(f"k:{concept}", 1.4)
             # split ids/numbers like inv-2538952 or p-032 so partial references still overlap
             for part in re.split(r"[-_./]", w):
                 if part and part != w:
@@ -94,8 +101,6 @@ class HashingEmbedder:
                 padded = f"#{w}#"
                 for i in range(len(padded) - 2):
                     add(f"c:{padded[i:i + 3]}", 0.25)
-            for concept in _TOKEN_TO_CONCEPTS.get(w, ()):
-                add(f"k:{concept}", 1.4)
         for a, b in zip(words, words[1:]):
             add(f"b:{a}_{b}", 0.8)
         return feats

@@ -56,6 +56,16 @@ INTENT_KINDS: dict[str, tuple[str, ...]] = {
     "reconciliation": ("run",),
 }
 INTENT_BOOST = 1.6
+NAME_BOOST = 2.5
+KEY_BOOST = 3.0
+RECENT_BOOST = 2.0
+_TITLE = re.compile(r"^Vendor '([^']+)'")
+_RECENT = re.compile(r"\b(latest|last|most recent|recent|newest|just now)\b")
+
+
+def _num(key: str) -> int | None:
+    tail = key.rsplit(":", 1)[-1]
+    return int(tail) if tail.isdigit() else None
 
 
 def intent_kinds(query: str) -> set[str]:
@@ -100,6 +110,19 @@ class DataRetriever:
         self.keys = [d.key for d in docs]
         self._keyword = KeywordIndex([Chunk(id=d.key, doc=d.kind, text=d.text) for d in docs]) if docs else None
         self._lower = [d.text.lower() for d in docs]
+        # Entity names (vendor profiles) so "tell me about acme supplies" lands on the vendor, not its invoices.
+        self._titles: dict[str, list[int]] = {}
+        for i, d in enumerate(docs):
+            m = _TITLE.match(d.text) if d.kind == "vendor" else None
+            if m and len(m.group(1)) >= 4:
+                self._titles.setdefault(m.group(1).lower(), []).append(i)
+        # Newest sync/run per kind, from the monotonically increasing numeric id in the key ("sync:43").
+        self._latest: dict[str, str] = {}
+        for d in docs:
+            if d.kind in ("sync", "run"):
+                n = _num(d.key)
+                if n is not None and (d.kind not in self._latest or n > (_num(self._latest[d.kind]) or -1)):
+                    self._latest[d.kind] = d.key
         if _np is not None and vectors:
             self._matrix = _np.asarray(vectors, dtype="float32")
             self._vectors = None
@@ -179,10 +202,46 @@ class DataRetriever:
                 if len(exact) >= pool:
                     break
 
-        fused = _rrf([r for r in (dense, keyword, exact, intent_dense, intent_keyword) if r])
-        if boost and not ids:  # a literal ID in the question outranks any topical guess
+        q_low = query.lower()
+        named = [
+            (self.keys[i], 1.0)
+            for title, idxs in self._titles.items()
+            if title in q_low
+            for i in idxs
+            if i in allowed
+        ][:pool]
+        recent: list[tuple[str, float]] = []
+        if _RECENT.search(q_low):
+            # only when the question is about syncs/runs, and only kinds the caller allowed
+            recent = [
+                (k, 1.0)
+                for kind, k in self._latest.items()
+                if kind in boost and (kinds is None or kind in kinds)
+            ]
+        # The record a literal ID names outranks records that merely mention it (an exception about INV-001).
+        keyhit = [
+            (self.keys[i], 1.0)
+            for i in sorted(allowed)
+            if ids and self.keys[i].split(":", 1)[-1].lower() in ids
+        ][:pool]
+        keyhit_keys = {k for k, _ in keyhit}
+        named_keys = {k for k, _ in named}
+        recent_keys = {k for k, _ in recent}
+
+        fused = _rrf([r for r in (dense, keyword, exact, intent_dense, intent_keyword, named, recent, keyhit) if r])
+        if boost or named or recent or keyhit:
             fused = sorted(
-                ((key, score * (INTENT_BOOST if self.by_key[key].kind in boost else 1.0)) for key, score in fused),
+                (
+                    (
+                        key,
+                        score
+                        * (INTENT_BOOST if (self.by_key[key].kind in boost and not ids) else 1.0)  # a literal ID beats topical guesses
+                        * (KEY_BOOST if key in keyhit_keys else 1.0)
+                        * (NAME_BOOST if key in named_keys else 1.0)
+                        * (RECENT_BOOST if key in recent_keys else 1.0),
+                    )
+                    for key, score in fused
+                ),
                 key=lambda p: (-p[1], p[0]),
             )
         dense_scores = dict(dense)

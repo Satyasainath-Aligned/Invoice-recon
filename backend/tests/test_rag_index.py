@@ -108,7 +108,7 @@ def test_removed_records_are_deleted_and_embedder_switch_reembeds(index, db_engi
 
     switched = RagIndexService(index.repo, HashingEmbedder(128), min_refresh_seconds=0).sync()
     assert switched["embedded"] == switched["documents"]  # different vector space -> nothing is reused
-    assert index.repo.stats()["by_embedder"] == {"hashing-v1-128": switched["documents"]}
+    assert index.repo.stats()["by_embedder"] == {"hashing-v2-128": switched["documents"]}
 
 
 def test_pii_is_redacted_before_it_is_stored(index, db_engine):
@@ -197,6 +197,109 @@ def test_assistant_uses_search_data_and_cites_data_ids(client, db_engine, seeded
     assert "search_data" in body["tools"]
     assert any(src.startswith(("vendor:", "invoice:")) for src in body["sources"])
     assert "Zen Office" in body["answer"]
+
+
+def test_rank_vendors_is_exact_and_matches_sql(index, db_engine):
+    from sqlalchemy import func
+
+    ranking = index.rank_vendors("invoice_count", limit=3)
+    with db_engine.connect() as conn:
+        expect = conn.execute(
+            select(vendors.c.vendor_id, func.count(invoices.c.invoice_id).label("n"))
+            .join(invoices, invoices.c.vendor_id == vendors.c.vendor_id)
+            .group_by(vendors.c.vendor_id)
+            .order_by(func.count(invoices.c.invoice_id).desc(), vendors.c.name)
+            .limit(3)
+        ).all()
+    assert [(r["vendor_id"], int(r["value"])) for r in ranking] == [(e.vendor_id, e.n) for e in expect]
+    assert all(r["id"] == f"vendor:{r['vendor_id']}" for r in ranking)
+
+    open_exc = index.rank_vendors("open_exceptions", limit=10)
+    assert open_exc and open_exc == sorted(open_exc, key=lambda r: -r["value"])
+    assert index.rank_vendors("invoice_count", origin="no_such_source") == []
+    with pytest.raises(ValueError):
+        index.rank_vendors("bogus")
+
+
+def test_ranking_question_routes_to_rank_vendors_and_cites_vendors(client, db_engine, seeded_tokens):
+    from recon_ml.llm.agent import ranking_metric
+
+    assert ranking_metric("which vendor has the most open exceptions?") == "open_exceptions"
+    assert ranking_metric("top vendors by unpaid amount") == "unpaid_amount"
+    assert ranking_metric("which vendor has the highest total invoice amount") == "invoice_amount"
+    assert ranking_metric("how many invoices are open") is None
+
+    seed_sample_data(db_engine)
+    client.post("/api/v1/reconcile/run", headers=seeded_tokens["clerk"])
+    res = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "Which vendor has the most exceptions?"},
+        headers=seeded_tokens["viewer"],
+    )
+    body = res.json()
+    assert res.status_code == 200 and "rank_vendors" in body["tools"]
+    assert body["sources"] and all(s.startswith("vendor:") for s in body["sources"])
+
+
+def test_numbers_in_answers_must_be_traceable_to_tool_output():
+    from recon_ml.llm.agent import ungrounded_numbers
+
+    steps = [{"tool": "search_data", "args": {}, "result": {"extracts": [{"id": "source:x", "text": "164 invoices, total 2,024,180.79 (13.2% rate) INV-211602816"}]}}]
+    ok = "**Summary:** 164 invoices totalling $2,024,180.79 at 13.2% for INV-211602816 on 2026-12-22 (run:3)."
+    assert ungrounded_numbers(ok, "tell me about x", steps) == []
+    assert ungrounded_numbers("There are 189 invoices worth 3,500,000.", "q", steps) == ["189", "3500000"]
+    assert ungrounded_numbers("5 vendors listed", "q", steps) == []  # small counts may be derived from a list
+    assert ungrounded_numbers("anything 999999", "q", []) == []  # no evidence step, nothing to verify against
+    assert ungrounded_numbers("you asked about 4242", "show me 4242", steps) == []
+
+
+def test_unverified_figure_lowers_confidence_and_is_flagged():
+    from recon_ml.llm import agent as A
+
+    class Scripted:
+        def __init__(self):
+            self.replies = iter(
+                [
+                    '{"tool": "search_docs", "args": {"query": "matching engine"}}',
+                    '{"answer": "It matches 87,654 pairs.", "sources": [], "confident": true}',
+                ]
+            )
+
+        def complete(self, *_a, **_k):
+            from recon_ml.llm.client import Reply
+
+            return Reply(next(self.replies), "scripted", None, None)
+
+    class Tools:
+        def describe(self):
+            return "- search_docs"
+
+        def run(self, name, args):
+            return {"extracts": [{"id": "d#1", "text": "six deterministic rules"}]}
+
+    result, _ = A.run("how does matching work", Tools(), Scripted())
+    assert result.confident is False and "87654" in result.answer and "could not verify" in result.answer
+
+
+def test_retrieval_quality_floor_on_generated_and_held_out_cases(index, db_engine):
+    """Generated cases come from the ledger; the held-out ones were written after tuning and never used to tune."""
+    from tests.rag_eval import Case, build_cases, evaluate, format_report
+
+    index.sync()
+    report = evaluate(index, build_cases(db_engine))
+    assert report.overall("recall") >= 0.9 and report.overall("mrr") >= 0.75, format_report(report)
+
+    with db_engine.connect() as conn:
+        by_cat = lambda cat: {f"exception:{i}" for i in conn.execute(text("select exception_id from exceptions where category=:c"), {"c": cat}).scalars()}  # noqa: E731
+        held_out = [
+            Case("held_out", "anything about kite logistics", {"vendor:3"}),
+            Case("held_out", "find bank payment p-005", {"payment:P-005"}),
+            Case("held_out", "which payments were made two times", by_cat("duplicate"), ["exception"]),
+            Case("held_out", "which invoices have no bank payment at all", by_cat("missing_payment"), ["exception"]),
+            Case("held_out", "paid amount does not equal the invoiced amount", by_cat("value_mismatch"), ["exception"]),
+        ]
+    held = evaluate(index, [c for c in held_out if c.relevant])
+    assert held.overall("recall") >= 0.8, format_report(held)
 
 
 def test_rag_documents_table_in_runtime_grants():

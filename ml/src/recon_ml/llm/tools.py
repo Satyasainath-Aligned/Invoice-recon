@@ -36,6 +36,15 @@ class SearchDocsArgs(BaseModel):
 DATA_KINDS = ("vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview")
 
 
+RANK_METRICS = ("open_exceptions", "total_exceptions", "invoice_count", "invoice_amount", "unpaid_amount")
+
+
+class RankVendorsArgs(BaseModel):
+    metric: Literal["open_exceptions", "total_exceptions", "invoice_count", "invoice_amount", "unpaid_amount"]
+    limit: int = Field(default=5, ge=1, le=10)
+    origin: str | None = Field(default=None, max_length=50)
+
+
 class SearchDataArgs(BaseModel):
     query: str = Field(min_length=3, max_length=300)
     kinds: list[Literal["vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview"]] | None = Field(
@@ -86,6 +95,19 @@ class Toolbox:
                 SearchDataArgs,
                 self.search_data,
             )
+
+        if data_index is not None and hasattr(data_index, "rank_vendors"):
+            self.specs["rank_vendors"] = (
+                "Exact ranking of vendors (top N) by one metric: open_exceptions, total_exceptions, invoice_count, "
+                "invoice_amount or unpaid_amount; optional origin (data source id) filter. Use for 'which vendor has "
+                "the most/highest ...' questions.",
+                RankVendorsArgs,
+                self.rank_vendors,
+            )
+
+    def rank_vendors(self, args: RankVendorsArgs) -> dict[str, Any]:
+        rows = self.data_index.rank_vendors(args.metric, args.limit, args.origin)
+        return {"metric": args.metric, "origin": args.origin, "ranking": rows}
 
     def describe(self) -> str:
         return "\n".join(
