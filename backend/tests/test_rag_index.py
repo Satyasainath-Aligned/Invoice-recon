@@ -108,7 +108,7 @@ def test_removed_records_are_deleted_and_embedder_switch_reembeds(index, db_engi
 
     switched = RagIndexService(index.repo, HashingEmbedder(128), min_refresh_seconds=0).sync()
     assert switched["embedded"] == switched["documents"]  # different vector space -> nothing is reused
-    assert index.repo.stats()["by_embedder"] == {"hashing-v1-128": switched["documents"]}
+    assert index.repo.stats()["by_embedder"] == {"hashing-v2-128": switched["documents"]}
 
 
 def test_pii_is_redacted_before_it_is_stored(index, db_engine):
@@ -197,6 +197,286 @@ def test_assistant_uses_search_data_and_cites_data_ids(client, db_engine, seeded
     assert "search_data" in body["tools"]
     assert any(src.startswith(("vendor:", "invoice:")) for src in body["sources"])
     assert "Zen Office" in body["answer"]
+
+
+def test_rank_vendors_is_exact_and_matches_sql(index, db_engine):
+    from sqlalchemy import func
+
+    ranking = index.rank_vendors("invoice_count", limit=3)
+    with db_engine.connect() as conn:
+        expect = conn.execute(
+            select(vendors.c.vendor_id, func.count(invoices.c.invoice_id).label("n"))
+            .join(invoices, invoices.c.vendor_id == vendors.c.vendor_id)
+            .group_by(vendors.c.vendor_id)
+            .order_by(func.count(invoices.c.invoice_id).desc(), vendors.c.name)
+            .limit(3)
+        ).all()
+    assert [(r["vendor_id"], int(r["value"])) for r in ranking] == [(e.vendor_id, e.n) for e in expect]
+    assert all(r["id"] == f"vendor:{r['vendor_id']}" for r in ranking)
+
+    open_exc = index.rank_vendors("open_exceptions", limit=10)
+    assert open_exc and open_exc == sorted(open_exc, key=lambda r: -r["value"])
+    assert index.rank_vendors("invoice_count", origin="no_such_source") == []
+    with pytest.raises(ValueError):
+        index.rank_vendors("bogus")
+
+
+def test_source_summary_is_exact_and_comparison_questions_use_it(client, db_engine, seeded_tokens):
+    from recon_ml.llm.agent import is_source_comparison
+
+    assert is_source_comparison("what did each data source bring in and how do they compare?")
+    assert is_source_comparison("compare the sources")
+    assert not is_source_comparison("how many open invoices are there")
+
+    seed_sample_data(db_engine)
+    client.post("/api/v1/reconcile/run", headers=seeded_tokens["clerk"])
+    with db_engine.begin() as conn:  # make the ledger multi-source like a real synced one
+        conn.execute(invoices.update().where(invoices.c.invoice_id.in_(["INV-001", "INV-002", "INV-003"])).values(origin="nyc_hpd"))
+    svc = RagIndexService(RagRepository(db_engine), HashingEmbedder(), min_refresh_seconds=0)
+    rows = {r["source"]: r for r in svc.source_summary()}
+    with db_engine.connect() as conn:
+        expect = conn.execute(text("select count(*), coalesce(sum(amount),0) from invoices where origin='nyc_hpd'")).one()
+        statuses = dict(conn.execute(text("select status, count(*) from invoices where origin='nyc_hpd' group by status")).all())
+    nyc = rows["nyc_hpd"]
+    assert nyc["invoices"] == expect[0] == 3 and nyc["total_amount"] == round(expect[1], 2)
+    assert (nyc["matched"], nyc["open"], nyc["in_exception"]) == tuple(statuses.get(s, 0) for s in ("matched", "open", "exception"))
+    assert nyc["id"] == "source:nyc_hpd"
+
+    res = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "What did each data source bring in and how do they compare?"},
+        headers=seeded_tokens["viewer"],
+    )
+    body = res.json()
+    assert "source_summary" in body["tools"] and "source:nyc_hpd" in body["sources"]
+    assert "3 invoices" in body["answer"]
+
+
+def test_ranking_question_routes_to_rank_vendors_and_cites_vendors(client, db_engine, seeded_tokens):
+    from recon_ml.llm.agent import ranking_metric
+
+    assert ranking_metric("which vendor has the most open exceptions?") == "open_exceptions"
+    assert ranking_metric("top vendors by unpaid amount") == "unpaid_amount"
+    assert ranking_metric("which vendor has the highest total invoice amount") == "invoice_amount"
+    assert ranking_metric("how many invoices are open") is None
+
+    seed_sample_data(db_engine)
+    client.post("/api/v1/reconcile/run", headers=seeded_tokens["clerk"])
+    res = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "Which vendor has the most exceptions?"},
+        headers=seeded_tokens["viewer"],
+    )
+    body = res.json()
+    assert res.status_code == 200 and "rank_vendors" in body["tools"]
+    assert body["sources"] and all(s.startswith("vendor:") for s in body["sources"])
+
+
+def test_numbers_in_answers_must_be_traceable_to_tool_output():
+    from recon_ml.llm.agent import ungrounded_numbers
+
+    steps = [{"tool": "search_data", "args": {}, "result": {"extracts": [{"id": "source:x", "text": "164 invoices, total 2,024,180.79 (13.2% rate) INV-211602816"}]}}]
+    ok = "**Summary:** 164 invoices totalling $2,024,180.79 at 13.2% for INV-211602816 on 2026-12-22 (run:3)."
+    assert ungrounded_numbers(ok, "tell me about x", steps) == []
+    assert ungrounded_numbers("There are 189 invoices worth 3,500,000.", "q", steps) == ["189", "3500000"]
+    assert ungrounded_numbers("5 vendors listed", "q", steps) == []  # small counts may be derived from a list
+    assert ungrounded_numbers("anything 999999", "q", []) == []  # no evidence step, nothing to verify against
+    assert ungrounded_numbers("you asked about 4242", "show me 4242", steps) == []
+
+
+def test_scaled_forms_of_grounded_figures_are_accepted():
+    from recon_ml.llm.agent import ungrounded_numbers
+
+    steps = [{"tool": "t", "args": {}, "result": {"text": "total 2,024,180.79 and 856,288.88"}}]
+    assert ungrounded_numbers("about $2.02M, or 2,024K", "q", steps) == []
+    assert ungrounded_numbers("roughly $856.3k", "q", steps) == []
+    assert ungrounded_numbers("about $3.5M", "q", steps) == ["3.5"]
+
+
+def test_answer_without_any_tool_result_is_dropped_after_one_nudge():
+    from recon_ml.llm import agent as A
+    from recon_ml.llm.client import Reply
+
+    class Stubborn:
+        calls = 0
+
+        def complete(self, system, transcript, **_k):
+            Stubborn.calls += 1
+            self.last = transcript
+            return Reply('{"answer": "Vendor XYZ Corp has the most.", "sources": [], "confident": true}', "x", None, None)
+
+    class Tools:
+        specs = {"rank_vendors": ()}
+
+        def describe(self):
+            return "- rank_vendors"
+
+        def run(self, *_a):
+            raise AssertionError("no tool should run")
+
+    llm = Stubborn()
+    result, replies = A.run("Which vendor has the most open exceptions?", Tools(), llm)
+    assert result.answer == A.GIVE_UP and result.confident is False and len(replies) == 2
+    assert "rank_vendors with metric open_exceptions" in llm.last  # the nudge names the exact tool
+
+
+def test_recency_applies_to_sync_and_run_kinds_even_when_the_caller_filters_by_kind():
+    emb = HashingEmbedder()
+    docs = [DataDoc(f"run:{n}", "run", f"Reconciliation run #{n} completed, 755 invoices considered") for n in (1, 3, 11, 16)]
+    docs += [DataDoc("invoice:INV-100", "invoice", "Invoice INV-100 from Acme")]
+    r = DataRetriever(docs, emb.embed([d.text for d in docs]), emb)
+    assert r.search("most recent run", k=1, kinds={"run"})[0].key == "run:16"
+    assert [h.key for h in r.search("latest sync results", k=3, kinds={"run"})][:1] == ["run:16"]
+
+
+def test_unverified_figure_lowers_confidence_and_is_flagged():
+    from recon_ml.llm import agent as A
+
+    class Scripted:
+        def __init__(self):
+            self.replies = iter(
+                [
+                    '{"tool": "search_docs", "args": {"query": "matching engine"}}',
+                    '{"answer": "It matches 87,654 pairs.", "sources": [], "confident": true}',
+                ]
+            )
+
+        def complete(self, *_a, **_k):
+            from recon_ml.llm.client import Reply
+
+            return Reply(next(self.replies), "scripted", None, None)
+
+    class Tools:
+        def describe(self):
+            return "- search_docs"
+
+        def run(self, name, args):
+            return {"extracts": [{"id": "d#1", "text": "six deterministic rules"}]}
+
+    result, _ = A.run("how does matching work", Tools(), Scripted())
+    assert result.confident is False and "87654" in result.answer and "could not verify" in result.answer
+
+
+def test_retrieval_quality_floor_on_generated_and_held_out_cases(index, db_engine):
+    """Generated cases come from the ledger; the held-out ones were written after tuning and never used to tune."""
+    from tests.rag_eval import Case, build_cases, evaluate, format_report
+
+    index.sync()
+    report = evaluate(index, build_cases(db_engine))
+    assert report.overall("recall") >= 0.9 and report.overall("mrr") >= 0.75, format_report(report)
+
+    with db_engine.connect() as conn:
+        by_cat = lambda cat: {f"exception:{i}" for i in conn.execute(text("select exception_id from exceptions where category=:c"), {"c": cat}).scalars()}  # noqa: E731
+        held_out = [
+            Case("held_out", "anything about kite logistics", {"vendor:3"}),
+            Case("held_out", "find bank payment p-005", {"payment:P-005"}),
+            Case("held_out", "which payments were made two times", by_cat("duplicate"), ["exception"]),
+            Case("held_out", "which invoices have no bank payment at all", by_cat("missing_payment"), ["exception"]),
+            Case("held_out", "paid amount does not equal the invoiced amount", by_cat("value_mismatch"), ["exception"]),
+        ]
+    held = evaluate(index, [c for c in held_out if c.relevant])
+    assert held.overall("recall") >= 0.8, format_report(held)
+
+
+def test_retriever_stays_correct_with_many_irrelevant_documents():
+    """Inverted-index BM25 + ID/name tables: the needle is found among thousands of look-alike invoices."""
+    emb = HashingEmbedder()
+    docs = [
+        DataDoc(f"invoice:INV-{i}", "invoice", f"Invoice INV-{i} from vendor 'Vendor {i % 50}': amount {i}.00, status open.")
+        for i in range(3000)
+    ]
+    docs += [DataDoc(f"vendor:{n}", "vendor", f"Vendor 'Vendor {n}' (vendor id {n}). 60 invoice(s).") for n in range(50)]
+    docs += [DataDoc("vendor:900", "vendor", "Vendor 'Quantum Freight Partners' (vendor id 900). 1 invoice(s).")]
+    docs += [DataDoc("sync:7", "sync", "Sync event 7: synced 11 invoices"), DataDoc("sync:42", "sync", "Sync event 42: synced 5 invoices")]
+    r = DataRetriever(docs, emb.embed([d.text for d in docs]), emb)
+
+    assert r.search("status of inv-2718", k=1)[0].key == "invoice:INV-2718"  # key match outranks mentions
+    assert r.search("tell me about quantum freight partners", k=1)[0].key == "vendor:900"
+    assert r.search("what did the latest sync do", k=1)[0].key == "sync:42"
+    only_vendors = r.search("vendor 7 invoices", k=10, kinds={"vendor"})
+    assert only_vendors and {h.kind for h in only_vendors} == {"vendor"}
+    assert r.search("zzzz qqqq", k=3) == [] or all(h.score > 0 for h in r.search("zzzz qqqq", k=3))
+
+
+@pytest.fixture()
+def fake_embeddings_server():
+    """A local OpenAI-compatible /v1/embeddings endpoint (no network, no key): out-of-order items, one 500, un-normalised."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    state = {"requests": 0, "inputs": 0, "fail_first": True}
+    inner = HashingEmbedder(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_a):  # keep test output quiet
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state["requests"] += 1
+            if state["fail_first"]:
+                state["fail_first"] = False
+                self.send_response(500)
+                self.end_headers()
+                return
+            vectors = [[3.0 * x for x in v] for v in inner.embed(body["input"])]  # deliberately not unit length
+            state["inputs"] += len(vectors)
+            data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)][::-1]
+            payload = json.dumps({"object": "list", "data": data, "model": body["model"], "usage": {"prompt_tokens": 1, "total_tokens": 1}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/v1", state
+    server.shutdown()
+
+
+def test_openai_compatible_embedder_end_to_end_against_a_local_endpoint(fake_embeddings_server, index, monkeypatch):
+    from recon_ml.llm.embeddings import OpenAICompatibleEmbedder
+
+    url, state = fake_embeddings_server
+    monkeypatch.setenv("EMBEDDING_API_KEY", "test-key")
+    emb = OpenAICompatibleEmbedder("fake-embed-1", url, batch_size=16, max_retries=3)
+
+    vecs = emb.embed(["alpha", "beta", "gamma"])
+    assert state["requests"] == 2  # first request got a 500 and was retried by the client
+    assert len(vecs) == 3 and emb.dim == 32 and emb.name == "openai:fake-embed-1"
+    assert all(math.isclose(math.sqrt(sum(x * x for x in v)), 1.0, rel_tol=1e-6) for v in vecs)  # normalised
+    expected = HashingEmbedder(32).embed(["alpha"])[0]  # response order restored from `index`
+    assert all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(vecs[0], expected))
+
+    service = RagIndexService(index.repo, emb, min_refresh_seconds=0)
+    result = service.sync()
+    assert result["embedder"] == "openai:fake-embed-1" and result["embedded"] == result["documents"]
+    assert state["inputs"] >= result["documents"]  # batched, every document sent exactly once
+    assert service.status()["semantic"] is True
+    assert {h.kind for h in service.search("Zen Office", k=3)} & {"vendor", "invoice"}
+    assert service.sync()["embedded"] == 0  # incremental with a remote embedder too: no API calls when nothing changed
+
+
+def test_unreachable_embedding_api_degrades_to_keyword_search_instead_of_failing(index):
+    from recon_ml.llm.embeddings import OpenAICompatibleEmbedder
+
+    index.sync()  # index built earlier with the offline embedder
+    dead = OpenAICompatibleEmbedder("m", "http://127.0.0.1:9/v1", timeout=1.0, max_retries=0)
+    service = RagIndexService(index.repo, dead, min_refresh_seconds=0)
+    service.ensure_fresh(force=True)  # must not raise even though every embedding call fails
+    assert service.status()["last_error"]
+    assert service.search("INV-001", k=3) == []  # nothing indexed under the new embedder yet, and no crash
+
+
+def test_misconfigured_embedding_provider_falls_back_to_offline_and_reports_it(index, monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    service = RagIndexService(index.repo, None, min_refresh_seconds=0)
+    status = service.status()
+    assert status["embedder"].startswith("hashing") and "EMBEDDING_MODEL" in status["embedder_warning"]
+    assert service.sync()["embedded"] > 0
 
 
 def test_rag_documents_table_in_runtime_grants():

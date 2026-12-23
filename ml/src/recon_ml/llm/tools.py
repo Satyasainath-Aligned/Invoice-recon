@@ -38,6 +38,15 @@ class SearchDocsArgs(BaseModel):
 DATA_KINDS = ("vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview")
 
 
+RANK_METRICS = ("open_exceptions", "total_exceptions", "invoice_count", "invoice_amount", "unpaid_amount")
+
+
+class RankVendorsArgs(BaseModel):
+    metric: Literal["open_exceptions", "total_exceptions", "invoice_count", "invoice_amount", "unpaid_amount"]
+    limit: int = Field(default=5, ge=1, le=10)
+    origin: str | None = Field(default=None, max_length=50)
+
+
 class SearchDataArgs(BaseModel):
     query: str = Field(min_length=3, max_length=300)
     kinds: list[Literal["vendor", "invoice", "payment", "exception", "source", "sync", "run", "overview"]] | None = Field(
@@ -117,10 +126,36 @@ class Toolbox:
         if data_index is not None:
             self.specs["search_data"] = (
                 "Semantic search over the synced data: vendors, invoices, payments, exceptions (with how they were "
-                f"resolved), data-source digests and sync runs. Optional kinds filter: {', '.join(DATA_KINDS)}.",
+                f"resolved), data-source digests and sync runs. Optional kinds filter: {', '.join(DATA_KINDS)}; leave "
+                "kinds empty unless the question names one kind (a question about a sync is about 'sync' events, not "
+                "'run' reconciliation runs; use both or neither when unsure).",
                 SearchDataArgs,
                 self.search_data,
             )
+
+        if data_index is not None and hasattr(data_index, "rank_vendors"):
+            self.specs["rank_vendors"] = (
+                "Exact ranking of vendors (top N) by one metric: open_exceptions, total_exceptions, invoice_count, "
+                "invoice_amount or unpaid_amount; optional origin (data source id) filter. Use for 'which vendor has "
+                "the most/highest ...' questions.",
+                RankVendorsArgs,
+                self.rank_vendors,
+            )
+
+        if data_index is not None and hasattr(data_index, "source_summary"):
+            self.specs["source_summary"] = (
+                "Exact per-data-source totals (invoices, vendors, amount, matched/open/exception counts, exception rate, "
+                "last ingested). Use to compare sources or say what each feed brought in; no arguments.",
+                EmptyArgs,
+                self.source_summary,
+            )
+
+    def source_summary(self, _args: EmptyArgs) -> dict[str, Any]:
+        return {"sources": self.data_index.source_summary()}
+
+    def rank_vendors(self, args: RankVendorsArgs) -> dict[str, Any]:
+        rows = self.data_index.rank_vendors(args.metric, args.limit, args.origin)
+        return {"metric": args.metric, "origin": args.origin, "ranking": rows}
 
     def describe(self) -> str:
         return "\n".join(

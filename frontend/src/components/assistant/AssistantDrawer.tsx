@@ -2,6 +2,7 @@ import { FormEvent, Fragment, ReactNode, useEffect, useState } from "react";
 import { Bot, Send, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { assistantApi, AssistantResponse } from "../../api/assistantApi";
 import { ErrorBanner } from "../common/ErrorBanner";
+import { KnowledgeStatus } from "./KnowledgeStatus";
 
 function renderInline(text: string): ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -91,6 +92,8 @@ const SUGGESTIONS = [
   "How many open invoices are there?",
   "Summarize our live dashboard KPIs",
   "List open exceptions",
+  "Which vendor has the most open exceptions?",
+  "What did each data source bring in and how do they compare?",
   "Why must we exclude invoices.status as a leak column in our problem card?",
 ];
 
@@ -224,6 +227,8 @@ export function AssistantDrawer({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </div>
+
+        <KnowledgeStatus />
 
         <div style={{ flex: 1, overflowY: "auto", padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           {error !== null && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
