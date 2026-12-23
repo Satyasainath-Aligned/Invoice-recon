@@ -1,9 +1,17 @@
 import React, { useState } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { LoaderCircle, Lock, Mail, User, UserRound } from "lucide-react";
 import { BrandMark } from "../components/BrandMark";
+import { AuthShowcase } from "../components/auth/AuthShowcase";
 import { Link, useNavigate } from "react-router-dom";
 import { ErrorBanner } from "../components/common/ErrorBanner";
+import { ThemeToggle } from "../components/common/ThemeToggle";
 import { useAuth } from "../context/AuthContext";
+
+const BENEFITS = [
+  "New accounts start with safe, view-only access",
+  "See match rates, open exposure and exceptions at a glance",
+  "Admins can promote trusted staff at any time",
+];
 
 export function RegisterPage() {
   const { register, login } = useAuth();
@@ -42,18 +50,21 @@ export function RegisterPage() {
   };
 
   return (
-    <div className="auth-split">
+    <div className="auth-split login-page">
+      <div className="login-theme">
+        <ThemeToggle />
+      </div>
       <div className="auth-form-pane">
         <div className="auth-card">
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
+          <div className="login-card-head">
             <div className="brand-icon">
               <BrandMark size={30} />
             </div>
-            <span style={{ fontSize: 18, fontWeight: 700 }}>ReconFlow</span>
+            <span>ReconFlow</span>
           </div>
 
           <h2 style={{ margin: "0 0 4px", fontSize: 20 }}>Create your account</h2>
-          <p style={{ margin: "0 0 18px", color: "var(--text-muted)", fontSize: 13 }}>
+          <p style={{ margin: "0 0 16px", color: "var(--text-muted)", fontSize: 13 }}>
             New accounts start with <span className="badge badge-slate">viewer</span> permissions.
           </p>
 
@@ -61,73 +72,111 @@ export function RegisterPage() {
 
           <form onSubmit={handleSubmit}>
             <div className="field-group">
-              <label className="field-label">Full Name</label>
-              <input
-                className="input"
-                required
-                placeholder="Maya Patel"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
+              <label className="field-label" htmlFor="register-name">
+                Full Name
+              </label>
+              <div className="login-input">
+                <UserRound size={16} aria-hidden="true" />
+                <input
+                  id="register-name"
+                  autoComplete="name"
+                  className="input"
+                  required
+                  placeholder="Maya Patel"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="field-group">
-              <label className="field-label">Username</label>
-              <input
-                className="input mono"
-                required
-                minLength={3}
-                placeholder="maya.patel"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
+              <label className="field-label" htmlFor="register-username">
+                Username
+              </label>
+              <div className="login-input">
+                <User size={16} aria-hidden="true" />
+                <input
+                  id="register-username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className="input"
+                  required
+                  minLength={3}
+                  placeholder="maya.patel"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="field-group">
-              <label className="field-label">Email Address</label>
-              <input
-                className="input"
-                type="email"
-                required
-                placeholder="maya@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
+              <label className="field-label" htmlFor="register-email">
+                Email Address
+              </label>
+              <div className="login-input">
+                <Mail size={16} aria-hidden="true" />
+                <input
+                  id="register-email"
+                  autoComplete="email"
+                  className="input"
+                  type="email"
+                  required
+                  placeholder="maya@company.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="grid-2">
               <div className="field-group">
-                <label className="field-label">Password</label>
-                <input
-                  className="input"
-                  type="password"
-                  required
-                  minLength={8}
-                  placeholder="Min 8 chars"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <label className="field-label" htmlFor="register-password">
+                  Password
+                </label>
+                <div className="login-input">
+                  <Lock size={16} aria-hidden="true" />
+                  <input
+                    id="register-password"
+                    autoComplete="new-password"
+                    className="input"
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="Min 8 chars"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </div>
               </div>
               <div className="field-group">
-                <label className="field-label">Confirm Password</label>
-                <input
-                  className="input"
-                  type="password"
-                  required
-                  minLength={8}
-                  placeholder="Repeat password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <label className="field-label" htmlFor="register-confirm">
+                  Confirm Password
+                </label>
+                <div className="login-input">
+                  <Lock size={16} aria-hidden="true" />
+                  <input
+                    id="register-confirm"
+                    autoComplete="new-password"
+                    className="input"
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="Repeat it"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </div>
               </div>
             </div>
 
-            <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
+            <button type="submit" className="btn btn-primary btn-block login-submit" disabled={loading}>
+              {loading && <LoaderCircle size={16} className="login-spin" aria-hidden="true" />}
               {loading ? "Creating account..." : "Create Account"}
             </button>
           </form>
 
-          <div style={{ marginTop: 16, textAlign: "center", fontSize: 13, color: "var(--text-muted)" }}>
+          <div style={{ marginTop: 14, textAlign: "center", fontSize: 13, color: "var(--text-muted)" }}>
             Already have an account?{" "}
             <Link to="/login" className="link-btn">
               Sign in
@@ -136,25 +185,11 @@ export function RegisterPage() {
         </div>
       </div>
 
-      <div className="auth-showcase">
-        <h2 style={{ margin: 0, fontSize: 28, lineHeight: 1.25 }}>
-          Built for finance teams that verify every dollar.
-        </h2>
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 14, opacity: 0.92 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <CheckCircle2 size={18} color="#34d399" />
-            <span>Least-privilege Viewer role assigned automatically on signup</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <CheckCircle2 size={18} color="#34d399" />
-            <span>Instant visibility into match rates, open exposure, and exceptions</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <CheckCircle2 size={18} color="#34d399" />
-            <span>Admins can promote trusted staff to Clerk or Admin anytime</span>
-          </div>
-        </div>
-      </div>
+      <AuthShowcase
+        headline="Built for finance teams that"
+        highlight="verify every dollar."
+        benefits={BENEFITS}
+      />
     </div>
   );
 }
