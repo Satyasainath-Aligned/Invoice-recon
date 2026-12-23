@@ -5,10 +5,12 @@
   display: none;
 }
 
-/* Never let a stray wide element create sideways page scroll. */
+/* Never let a stray wide element create sideways page scroll. `clip`, not `hidden`: hidden on
+   html/body turns the body into its own scroll container, so the window stops scrolling (and
+   Lenis, which drives window scroll, can no longer move the page). */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 img,
 svg,
