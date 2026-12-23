@@ -35,6 +35,21 @@
   --shadow-lg: 0 24px 60px rgba(2, 4, 12, 0.6);
 }
 
+/* Anything that floats over content (drawers, modals, the mobile sidebar) must be opaque:
+   the translucent glass surface would show the page through it. */
+:root {
+  --bg-solid: #ffffff;
+}
+:root[data-theme="dark"] {
+  --bg-solid: #0f1526;
+}
+.drawer,
+.modal,
+aside[role="dialog"],
+.sidebar.open {
+  background: var(--bg-solid) !important;
+}
+
 /* Ambient glow behind the whole app. */
 :root[data-theme="dark"] body {
   background:

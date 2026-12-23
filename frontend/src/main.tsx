@@ -5,6 +5,7 @@ import { ThemeProvider } from "./context/ThemeContext";
 import "./index.css";
 import "./theme-dark.css";
 import "./signal.css";
+import "./responsive.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

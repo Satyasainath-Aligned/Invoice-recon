@@ -10,8 +10,10 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Menu,
   Play,
   Upload,
+  X,
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { dashboardApi } from "../../api/dashboardApi";
@@ -74,6 +76,18 @@ export function AppLayout({
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
+
+  // The sidebar is an off-canvas panel on small screens: close it after navigating or on Escape.
+  useEffect(() => {
+    setNavOpen(false);
+  }, [location.pathname]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navOpen]);
 
   const loadCounts = () => {
     dashboardApi
@@ -120,7 +134,12 @@ export function AppLayout({
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <div
+        className={`sidebar-backdrop ${navOpen ? "open" : ""}`}
+        onClick={() => setNavOpen(false)}
+        aria-hidden="true"
+      />
+      <aside className={`sidebar ${navOpen ? "open" : ""}`} id="app-sidebar" aria-label="Main navigation">
         <div className="sidebar-brand">
           <div className="brand-icon">
             <BrandMark size={30} />
@@ -217,25 +236,35 @@ export function AppLayout({
 
       <div className="main-area">
         <header className="topbar">
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-label={navOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={navOpen}
+            aria-controls="app-sidebar"
+            onClick={() => setNavOpen((v) => !v)}
+          >
+            {navOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
           <div className="topbar-title-group">
             <h1 className="topbar-title">{header.title}</h1>
             <span className="topbar-subtitle">{header.subtitle}</span>
           </div>
           <div className="topbar-actions">
             <ThemeToggle />
-            <button className="btn btn-outline" onClick={() => setShowAssistant(true)}>
+            <button className="btn btn-outline" aria-label="Ask AI" onClick={() => setShowAssistant(true)}>
               <Bot size={15} />
-              Ask AI
+              <span className="btn-label">Ask AI</span>
             </button>
             {hasRole("clerk") && (
               <>
-                <button className="btn btn-outline" onClick={() => setShowUploadModal(true)}>
+                <button className="btn btn-outline" aria-label="Upload CSV" onClick={() => setShowUploadModal(true)}>
                   <Upload size={15} />
-                  Upload CSV
+                  <span className="btn-label">Upload CSV</span>
                 </button>
-                <button className="btn btn-primary" disabled={runningRecon} onClick={handleRunRecon}>
+                <button className="btn btn-primary" aria-label="Run Reconciliation" disabled={runningRecon} onClick={handleRunRecon}>
                   <Play size={14} />
-                  {runningRecon ? "Running..." : "Run Reconciliation"}
+                  <span className="btn-label">{runningRecon ? "Running..." : "Run Reconciliation"}</span>
                 </button>
               </>
             )}
