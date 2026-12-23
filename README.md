@@ -172,6 +172,8 @@ LLM_STRONG_MODEL=openai/gpt-oss-120b
 GROQ_API_KEY=<your-key>
 PROMPT_VERSION=v1
 LLM_DAILY_BUDGET=1.0
+LLM_CACHE_MAX_ENTRIES=500
+LLM_CACHE_TTL_SECONDS=3600
 ```
 *(Never commit `.env` or API keys. `.gitignore` excludes `.env`, `secrets/`, and `logs/`.)*
 

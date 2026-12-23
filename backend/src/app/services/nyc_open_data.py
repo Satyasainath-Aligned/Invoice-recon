@@ -20,7 +20,7 @@ OMO_CHARGES_URL = "https://data.cityofnewyork.us/resource/mdbu-nrqn.json"
 SOURCE_TAG = "nyc-open-data:emrz-5p35"
 # Prefix written into `invoices.notes` by this module; used to find the newest synced invoice date.
 NOTES_PREFIX = "NYC HPD OMO"
-RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+RETRYABLE_STATUS = {429}
 
 
 def _get_with_retry(
@@ -40,7 +40,8 @@ def _get_with_retry(
             if attempt == retries:
                 raise
         else:
-            if resp.status_code not in RETRYABLE_STATUS or attempt == retries:
+            retryable_status = resp.status_code in RETRYABLE_STATUS or 500 <= resp.status_code < 600
+            if not retryable_status or attempt == retries:
                 return resp
         sleep(backoff * (2**attempt) + random.uniform(0.0, 0.25))
     raise RuntimeError("unreachable")  # pragma: no cover

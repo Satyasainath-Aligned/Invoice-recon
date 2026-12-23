@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from app.services.nyc_open_data import SOURCE_TAG as NYC_SOURCE_TAG
+from app.services.nyc_open_data import _get_with_retry
 from app.services.nyc_open_data import fetch_nyc_omo_records
 
 DEFAULT_SOURCE_ID = "nyc_hpd"
@@ -79,9 +80,10 @@ def fetch_montgomery_md_records(
     url = "https://data.montgomerycountymd.gov/resource/vpf9-6irq.json"
     where = f"inv_date >= '{min_date}T00:00:00.000' AND amount IS NOT NULL AND invoice_id IS NOT NULL"
     with httpx.Client(timeout=timeout, headers={"User-Agent": "ReconFlow/1.0"}) as client:
-        resp = client.get(
+        resp = _get_with_retry(
+            client,
             url,
-            params={
+            {
                 "$where": where,
                 "$order": "inv_date DESC, invoice_id DESC",
                 "$limit": capped,
@@ -173,9 +175,10 @@ def fetch_college_station_records(
         "AND invoice_number IS NOT NULL"
     )
     with httpx.Client(timeout=timeout, headers={"User-Agent": "ReconFlow/1.0"}) as client:
-        resp = client.get(
+        resp = _get_with_retry(
+            client,
             url,
-            params={
+            {
                 "$where": where,
                 "$order": "payment_date DESC, id DESC",
                 "$limit": capped,
@@ -247,9 +250,10 @@ def fetch_cook_county_records(
     url = "https://datacatalog.cookcountyil.gov/resource/4h27-5s9x.json"
     where = f"check_date >= '{min_date}T00:00:00.000' AND check_amount IS NOT NULL AND check_number IS NOT NULL"
     with httpx.Client(timeout=timeout, headers={"User-Agent": "ReconFlow/1.0"}) as client:
-        resp = client.get(
+        resp = _get_with_retry(
+            client,
             url,
-            params={
+            {
                 "$where": where,
                 "$order": "check_date DESC, check_number DESC",
                 "$limit": capped,
