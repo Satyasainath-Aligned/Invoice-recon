@@ -25,6 +25,9 @@ class RagStatusOut(BaseModel):
     in_memory_documents: int
     last_result: dict[str, Any] | None = None
     last_error: str | None = None
+    vector_store: str = "database"
+    chroma_documents: int | None = None
+    vector_store_warning: str | None = None
 
 
 class RagHitOut(BaseModel):
