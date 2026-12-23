@@ -302,6 +302,26 @@ def test_retrieval_quality_floor_on_generated_and_held_out_cases(index, db_engin
     assert held.overall("recall") >= 0.8, format_report(held)
 
 
+def test_retriever_stays_correct_with_many_irrelevant_documents():
+    """Inverted-index BM25 + ID/name tables: the needle is found among thousands of look-alike invoices."""
+    emb = HashingEmbedder()
+    docs = [
+        DataDoc(f"invoice:INV-{i}", "invoice", f"Invoice INV-{i} from vendor 'Vendor {i % 50}': amount {i}.00, status open.")
+        for i in range(3000)
+    ]
+    docs += [DataDoc(f"vendor:{n}", "vendor", f"Vendor 'Vendor {n}' (vendor id {n}). 60 invoice(s).") for n in range(50)]
+    docs += [DataDoc("vendor:900", "vendor", "Vendor 'Quantum Freight Partners' (vendor id 900). 1 invoice(s).")]
+    docs += [DataDoc("sync:7", "sync", "Sync event 7: synced 11 invoices"), DataDoc("sync:42", "sync", "Sync event 42: synced 5 invoices")]
+    r = DataRetriever(docs, emb.embed([d.text for d in docs]), emb)
+
+    assert r.search("status of inv-2718", k=1)[0].key == "invoice:INV-2718"  # key match outranks mentions
+    assert r.search("tell me about quantum freight partners", k=1)[0].key == "vendor:900"
+    assert r.search("what did the latest sync do", k=1)[0].key == "sync:42"
+    only_vendors = r.search("vendor 7 invoices", k=10, kinds={"vendor"})
+    assert only_vendors and {h.kind for h in only_vendors} == {"vendor"}
+    assert r.search("zzzz qqqq", k=3) == [] or all(h.score > 0 for h in r.search("zzzz qqqq", k=3))
+
+
 def test_rag_documents_table_in_runtime_grants():
     from app.db.roles import GRANTS
 

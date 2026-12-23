@@ -343,7 +343,17 @@ class RagIndexService:
     def _load_retriever(self, embedder: Embedder) -> None:
         rows = self.repo.load_documents(embedder.name)
         docs = [DataDoc(r["doc_key"], r["kind"], r["text"]) for r in rows]
-        self._retriever = DataRetriever(docs, [_unpack(r["embedding"]) for r in rows], embedder)
+        try:  # straight into one float32 matrix: no per-document Python float lists (gigabytes at scale)
+            import numpy as np
+
+            vectors: Any = (
+                np.vstack([np.frombuffer(r["embedding"], dtype="float32") for r in rows])
+                if rows
+                else np.zeros((0, embedder.dim), dtype="float32")
+            )
+        except ImportError:
+            vectors = [_unpack(r["embedding"]) for r in rows]
+        self._retriever = DataRetriever(docs, vectors, embedder)
 
     def ensure_fresh(self, *, force: bool = False) -> None:
         """Re-index when the ledger changed since the last build. Cheap when nothing changed; never raises."""

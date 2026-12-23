@@ -10,13 +10,16 @@ The retriever is generic: it knows nothing about invoices or vendors, only about
 """
 from __future__ import annotations
 
+import heapq
+import math
 import re
+from array import array
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from recon_ml.llm.chunking import Chunk
+from recon_ml.llm.client import WORD, words
 from recon_ml.llm.embeddings import Embedder
-from recon_ml.llm.search import KeywordIndex, hybrid
 
 try:  # optional speed-up; the pure-Python path below is always available
     import numpy as _np
@@ -98,8 +101,50 @@ def _rrf(rankings: list[list[tuple[str, float]]], c: int = 60) -> list[tuple[str
     return sorted(scores.items(), key=lambda p: (-p[1], p[0]))
 
 
+class _Bm25:
+    """Inverted-index BM25: a query only walks the posting lists of its own terms (no full scan, compact arrays)."""
+
+    SKIP_DF = 0.3  # terms present in over 30% of the documents carry no signal and dominate the cost
+
+    def __init__(self, texts: list[str], k1: float = 1.5, b: float = 0.75):
+        self.k1, self.b = k1, b
+        self.n = len(texts)
+        self.lengths = array("I")
+        self._docs: dict[str, array] = {}
+        self._tfs: dict[str, array] = {}
+        for i, text in enumerate(texts):
+            ws = words(text)
+            self.lengths.append(len(ws))
+            for w, c in Counter(ws).items():
+                self._docs.setdefault(w, array("I")).append(i)
+                self._tfs.setdefault(w, array("I")).append(c)
+        self.avg = (sum(self.lengths) / self.n) if self.n else 1.0
+        self.idf = {w: math.log(1 + (self.n - len(d) + 0.5) / (len(d) + 0.5)) for w, d in self._docs.items()}
+
+    def search(self, query: str, k: int, accept: Any = None) -> list[tuple[int, float]]:
+        terms = [t for t in set(words(query)) if t in self._docs]
+        informative = [t for t in terms if len(self._docs[t]) <= self.SKIP_DF * self.n]
+        scores: dict[int, float] = {}
+        for t in informative or terms:
+            idf = self.idf[t]
+            for i, tf in zip(self._docs[t], self._tfs[t]):
+                if accept is not None and not accept(i):
+                    continue
+                norm = tf + self.k1 * (1 - self.b + self.b * self.lengths[i] / self.avg)
+                scores[i] = scores.get(i, 0.0) + idf * tf * (self.k1 + 1) / norm
+        return heapq.nlargest(k, scores.items(), key=lambda p: (p[1], -p[0]))
+
+
+def _norm_name(text: str) -> str:
+    return " ".join(WORD.findall(text.lower()))
+
+
 class DataRetriever:
-    """Immutable in-memory index built from stored documents + their vectors."""
+    """Immutable in-memory index built from stored documents + their vectors.
+
+    Query cost is independent of how many *irrelevant* documents exist: BM25 walks posting lists, IDs and entity
+    names are dictionary lookups, and (with numpy) dense search is one matrix-vector product plus a top-k partition.
+    """
 
     def __init__(self, docs: list[DataDoc], vectors: list[list[float]], embedder: Embedder):
         if len(docs) != len(vectors):
@@ -108,23 +153,37 @@ class DataRetriever:
         self.by_key = {d.key: d for d in docs}
         self.embedder = embedder
         self.keys = [d.key for d in docs]
-        self._keyword = KeywordIndex([Chunk(id=d.key, doc=d.kind, text=d.text) for d in docs]) if docs else None
-        self._lower = [d.text.lower() for d in docs]
-        # Entity names (vendor profiles) so "tell me about acme supplies" lands on the vendor, not its invoices.
+
+        self._kind_code: dict[str, int] = {}
+        self._codes = array("B")
+        for d in docs:
+            self._codes.append(self._kind_code.setdefault(d.kind, len(self._kind_code)))
+        self._bm25 = _Bm25([d.text for d in docs]) if docs else None
+
+        # literal IDs mentioned inside documents (INV-123, P-45 ...) and document keys by their ID suffix
+        self._id_docs: dict[str, list[int]] = {}
+        self._key_suffix: dict[str, list[int]] = {}
+        # entity names (vendor profiles) so "tell me about acme supplies" lands on the vendor, not its invoices
         self._titles: dict[str, list[int]] = {}
         for i, d in enumerate(docs):
+            for token in {m.lower() for m in _ID.findall(d.text)}:
+                self._id_docs.setdefault(token, []).append(i)
+            self._key_suffix.setdefault(d.key.split(":", 1)[-1].lower(), []).append(i)
             m = _TITLE.match(d.text) if d.kind == "vendor" else None
             if m and len(m.group(1)) >= 4:
-                self._titles.setdefault(m.group(1).lower(), []).append(i)
-        # Newest sync/run per kind, from the monotonically increasing numeric id in the key ("sync:43").
+                self._titles.setdefault(_norm_name(m.group(1)), []).append(i)
+        self._max_title_words = max((t.count(" ") + 1 for t in self._titles), default=1)
+        # newest sync/run per kind, from the monotonically increasing numeric id in the key ("sync:43")
         self._latest: dict[str, str] = {}
         for d in docs:
             if d.kind in ("sync", "run"):
                 n = _num(d.key)
                 if n is not None and (d.kind not in self._latest or n > (_num(self._latest[d.kind]) or -1)):
                     self._latest[d.kind] = d.key
-        if _np is not None and vectors:
+
+        if _np is not None and len(vectors):
             self._matrix = _np.asarray(vectors, dtype="float32")
+            self._codes_np = _np.frombuffer(self._codes, dtype="uint8")
             self._vectors = None
         else:
             self._matrix = None
@@ -139,94 +198,91 @@ class DataRetriever:
             counts[d.kind] = counts.get(d.kind, 0) + 1
         return counts
 
-    def _dense(self, query_vec: list[float], allowed: set[int] | None, k: int) -> list[tuple[str, float]]:
+    # ------------------------------------------------------------------ building blocks
+
+    def _codes_of(self, kinds: set[str] | None) -> set[int] | None:
+        return None if kinds is None else {self._kind_code[k] for k in kinds if k in self._kind_code}
+
+    def _dense(self, query_vec: list[float], codes: set[int] | None, k: int) -> list[tuple[str, float]]:
+        if k <= 0:
+            return []
         if self._matrix is not None:
             sims = self._matrix @ _np.asarray(query_vec, dtype="float32")
-            order = _np.argsort(-sims)
-            ranked = [(int(i), float(sims[i])) for i in order]
-        else:
-            ranked = sorted(
-                ((i, sum(a * b for a, b in zip(v, query_vec))) for i, v in enumerate(self._vectors or [])),
-                key=lambda p: -p[1],
-            )
+            if codes is not None:
+                sims = _np.where(_np.isin(self._codes_np, list(codes)), sims, -1.0)
+            n = min(k, len(sims))
+            top = _np.argpartition(-sims, n - 1)[:n]
+            top = top[_np.argsort(-sims[top], kind="stable")]
+            return [(self.keys[int(i)], round(float(sims[i]), 4)) for i in top if sims[i] > 0]
+        scored = (
+            (i, sum(a * b for a, b in zip(v, query_vec)))
+            for i, v in enumerate(self._vectors or [])
+            if codes is None or self._codes[i] in codes
+        )
+        return [(self.keys[i], round(s, 4)) for i, s in heapq.nlargest(k, scored, key=lambda p: p[1]) if s > 0]
+
+    def _keyword(self, query: str, codes: set[int] | None, k: int) -> list[tuple[str, float]]:
+        if self._bm25 is None:
+            return []
+        accept = None if codes is None else (lambda i: self._codes[i] in codes)
+        return [(self.keys[i], round(s, 4)) for i, s in self._bm25.search(query, k, accept) if s > 0]
+
+    def _named(self, q_low: str, codes: set[int] | None, limit: int) -> list[tuple[str, float]]:
+        toks = WORD.findall(q_low)
         out: list[tuple[str, float]] = []
-        for i, sim in ranked:
-            if allowed is not None and i not in allowed:
-                continue
-            if sim <= 0:
-                break
-            out.append((self.keys[i], round(sim, 4)))
-            if len(out) >= k:
-                break
-        return out
+        for size in range(min(self._max_title_words, len(toks)), 0, -1):
+            for start in range(len(toks) - size + 1):
+                for i in self._titles.get(" ".join(toks[start:start + size]), ()):
+                    if codes is None or self._codes[i] in codes:
+                        out.append((self.keys[i], 1.0))
+        return list(dict.fromkeys(out))[:limit]
 
     def search(self, query: str, k: int = 5, kinds: set[str] | None = None, pool: int = 30) -> list[DataHit]:
         if not self.docs or not query.strip():
             return []
-        allowed = {i for i, d in enumerate(self.docs) if kinds is None or d.kind in kinds}
-        if not allowed:
+        codes = self._codes_of(kinds)
+        if codes is not None and not codes:
             return []
 
+        q_low = query.lower()
         boost = intent_kinds(query)
-        intent_idx = {i for i in allowed if self.docs[i].kind in boost} if boost else set()
+        boost_codes = self._codes_of(boost & set(self._kind_code) if kinds is None else boost & kinds & set(self._kind_code))
 
         query_vec: list[float] | None
         try:
             query_vec = self.embedder.embed([query])[0]
-            dense = self._dense(query_vec, allowed if kinds else None, pool)
+            dense = self._dense(query_vec, codes, pool)
         except Exception:  # an unreachable embedding API must never take the assistant down
             query_vec, dense = None, []
-
-        scored = self._keyword.search(query, len(self.docs)) if self._keyword else []
-        keyword = [(cid, s) for cid, s in scored if s > 0 and (kinds is None or self.by_key[cid].kind in kinds)][:pool]
+        keyword = self._keyword(query, codes, pool)
 
         # Candidates from the kinds the question is about get their own rankings, so a handful of source/vendor
-        # documents can compete even when thousands of invoice documents would otherwise fill the pool.
+        # documents can compete even when millions of invoice documents would otherwise fill the pool.
         intent_dense: list[tuple[str, float]] = []
         intent_keyword: list[tuple[str, float]] = []
-        if intent_idx:
+        if boost_codes:
             if query_vec is not None:
-                intent_dense = self._dense(query_vec, intent_idx, pool // 2)
-            intent_keyword = [
-                (cid, s)
-                for cid, s in scored
-                if s > 0 and self.by_key[cid].kind in boost and (kinds is None or self.by_key[cid].kind in kinds)
-            ][: pool // 2]
+                intent_dense = self._dense(query_vec, boost_codes, pool // 2)
+            intent_keyword = self._keyword(query, boost_codes, pool // 2)
 
-        exact: list[tuple[str, float]] = []
         ids = [m.lower() for m in _ID.findall(query)]
-        if ids:
-            for i in sorted(allowed):
-                if any(token in self._lower[i] for token in ids):
+        exact: list[tuple[str, float]] = []
+        keyhit: list[tuple[str, float]] = []  # the record a literal ID names outranks records that merely mention it
+        for token in ids:
+            for i in self._key_suffix.get(token, ()):
+                if codes is None or self._codes[i] in codes:
+                    keyhit.append((self.keys[i], 1.0))
+            for i in self._id_docs.get(token, ())[:pool]:
+                if codes is None or self._codes[i] in codes:
                     exact.append((self.keys[i], 1.0))
-                if len(exact) >= pool:
-                    break
+        exact, keyhit = list(dict.fromkeys(exact))[:pool], list(dict.fromkeys(keyhit))[:pool]
 
-        q_low = query.lower()
-        named = [
-            (self.keys[i], 1.0)
-            for title, idxs in self._titles.items()
-            if title in q_low
-            for i in idxs
-            if i in allowed
-        ][:pool]
+        named = self._named(q_low, codes, pool)
         recent: list[tuple[str, float]] = []
         if _RECENT.search(q_low):
             # only when the question is about syncs/runs, and only kinds the caller allowed
-            recent = [
-                (k, 1.0)
-                for kind, k in self._latest.items()
-                if kind in boost and (kinds is None or kind in kinds)
-            ]
-        # The record a literal ID names outranks records that merely mention it (an exception about INV-001).
-        keyhit = [
-            (self.keys[i], 1.0)
-            for i in sorted(allowed)
-            if ids and self.keys[i].split(":", 1)[-1].lower() in ids
-        ][:pool]
-        keyhit_keys = {k for k, _ in keyhit}
-        named_keys = {k for k, _ in named}
-        recent_keys = {k for k, _ in recent}
+            recent = [(key, 1.0) for kind, key in self._latest.items() if kind in boost and (kinds is None or kind in kinds)]
+        keyhit_keys, named_keys, recent_keys = ({key for key, _ in r} for r in (keyhit, named, recent))
 
         fused = _rrf([r for r in (dense, keyword, exact, intent_dense, intent_keyword, named, recent, keyhit) if r])
         if boost or named or recent or keyhit:
@@ -235,7 +291,7 @@ class DataRetriever:
                     (
                         key,
                         score
-                        * (INTENT_BOOST if (self.by_key[key].kind in boost and not ids) else 1.0)  # a literal ID beats topical guesses
+                        * (INTENT_BOOST if (self.by_key[key].kind in boost and not ids) else 1.0)  # an ID beats topical guesses
                         * (KEY_BOOST if key in keyhit_keys else 1.0)
                         * (NAME_BOOST if key in named_keys else 1.0)
                         * (RECENT_BOOST if key in recent_keys else 1.0),
@@ -252,4 +308,4 @@ class DataRetriever:
         return hits
 
 
-__all__ = ["DataDoc", "DataHit", "DataRetriever", "hybrid"]
+__all__ = ["DataDoc", "DataHit", "DataRetriever"]
