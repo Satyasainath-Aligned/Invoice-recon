@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import and_, func, insert, or_, select, update
+from sqlalchemy import and_, case, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Connection, Engine
@@ -160,7 +160,13 @@ class InvoiceRepository:
                     "vendor_id": stmt.excluded.vendor_id,
                     "amount": stmt.excluded.amount,
                     "due_date": stmt.excluded.due_date,
-                    "status": stmt.excluded.status,
+                    "status": case(
+                        (
+                            or_(invoices.c.status == "matched", invoices.c.status == "exception"),
+                            invoices.c.status,
+                        ),
+                        else_=stmt.excluded.status,
+                    ),
                     "updated_at": stmt.excluded.updated_at,
                     "received_on": stmt.excluded.received_on,
                     "po_number": stmt.excluded.po_number,

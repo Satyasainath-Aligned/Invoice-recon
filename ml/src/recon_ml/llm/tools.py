@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from recon_ml.serve import model_status
+
 STATUSES = ("open", "matched", "exception")
 ID_PATTERN = r"^INV-\d{3,}$"
 
@@ -44,14 +46,27 @@ class SearchDataArgs(BaseModel):
     k: int = Field(default=5, ge=1, le=10)
 
 
+class VendorSummaryArgs(BaseModel):
+    vendor: str | None = Field(default=None, min_length=1, max_length=100)
+    limit: int = Field(default=10, ge=1, le=100)
+
+
 class Toolbox:
     """Read-only tools bound to ReconFlow's live SQL repositories, doc retriever and synced-data index."""
 
-    def __init__(self, invoice_repo: Any, recon_repo: Any, retriever: Any, data_index: Any | None = None):
+    def __init__(
+        self,
+        invoice_repo: Any,
+        recon_repo: Any,
+        retriever: Any,
+        data_index: Any | None = None,
+        vendor_repo: Any | None = None,
+    ):
         self.invoice_repo = invoice_repo
         self.recon_repo = recon_repo
         self.retriever = retriever
         self.data_index = data_index
+        self.vendor_repo = vendor_repo if vendor_repo is not None else getattr(invoice_repo, "vendor_repo", None)
         self.specs = {
             "count_invoices_by_status": (
                 "Count live invoices for one status (open, matched, exception).",
@@ -77,6 +92,26 @@ class Toolbox:
                 "Search project documentation and policies for a how-to or architecture question.",
                 SearchDocsArgs,
                 self.search_docs,
+            ),
+            "aging_summary": (
+                "Get live unpaid invoice aging buckets and totals.",
+                EmptyArgs,
+                self.aging_summary,
+            ),
+            "exception_breakdown": (
+                "Count open exceptions grouped by category, severity, and invoice origin.",
+                EmptyArgs,
+                self.exception_breakdown,
+            ),
+            "vendor_summary": (
+                "Get unpaid exposure, invoice count, match rate, and contact flag for a vendor or top vendors.",
+                VendorSummaryArgs,
+                self.vendor_summary,
+            ),
+            "get_model_status": (
+                "Get the advisory risk model deployment, target, threshold, and calibration status.",
+                EmptyArgs,
+                self.get_model_status,
             ),
         }
         if data_index is not None:
@@ -147,6 +182,88 @@ class Toolbox:
     def search_data(self, args: SearchDataArgs) -> dict[str, Any]:
         hits = self.data_index.search(args.query, k=args.k, kinds=args.kinds)
         return {"extracts": [{"id": h.key, "kind": h.kind, "text": h.text} for h in hits]}
+
+    def aging_summary(self, _args: EmptyArgs) -> dict[str, Any]:
+        return self.recon_repo.dashboard_aging()
+
+    def exception_breakdown(self, _args: EmptyArgs) -> dict[str, Any]:
+        rows = self.recon_repo.list_exceptions(status="open")
+        by_category: dict[str, int] = {}
+        by_severity: dict[str, int] = {}
+        by_origin: dict[str, int] = {}
+        origins: dict[str, str] = {}
+
+        for row in rows:
+            category = str(row["category"])
+            severity = str(row["severity"])
+            invoice_id = row.get("invoice_id")
+            if invoice_id and invoice_id not in origins:
+                invoice = self.invoice_repo.get(invoice_id)
+                origins[invoice_id] = str(invoice.get("origin") or "unknown") if invoice else "unknown"
+            origin = origins.get(invoice_id, "unknown") if invoice_id else "unknown"
+            by_category[category] = by_category.get(category, 0) + 1
+            by_severity[severity] = by_severity.get(severity, 0) + 1
+            by_origin[origin] = by_origin.get(origin, 0) + 1
+
+        return {
+            "count": len(rows),
+            "by_category": dict(sorted(by_category.items())),
+            "by_severity": dict(sorted(by_severity.items())),
+            "by_origin": dict(sorted(by_origin.items())),
+        }
+
+    def vendor_summary(self, args: VendorSummaryArgs) -> dict[str, Any]:
+        if self.vendor_repo is None:
+            return {"error": "vendor summary is unavailable: no vendor repository is configured"}
+
+        summaries = self.vendor_repo.list_summaries()
+        if args.vendor is not None:
+            requested = args.vendor.strip().casefold()
+            summaries = [row for row in summaries if row["name"].strip().casefold() == requested]
+        else:
+            summaries.sort(key=lambda row: (-float(row["total_amount"]), row["name"].casefold()))
+
+        items = []
+        for row in summaries[: args.limit]:
+            invoice_count = int(row["invoice_count"])
+            matched_count = int(row["matched_count"])
+            items.append(
+                {
+                    "vendor": row["name"],
+                    "invoice_count": invoice_count,
+                    "exposure": self._vendor_exposure(row["name"]),
+                    "match_rate_percent": round(matched_count / invoice_count * 100, 1) if invoice_count else 0.0,
+                    "do_not_contact": bool(row["do_not_contact"]),
+                }
+            )
+        return {"count": len(items), "items": items}
+
+    def _vendor_exposure(self, vendor: str) -> float:
+        """Sum only open and exception invoices, matching dashboard open exposure."""
+        exposure = 0.0
+        offset = 0
+        page_size = 500
+        while True:
+            rows, total = self.invoice_repo.list_page(vendor=vendor, limit=page_size, offset=offset)
+            exposure += sum(
+                float(row["amount"]) for row in rows if row["status"] in {"open", "exception"}
+            )
+            offset += len(rows)
+            if not rows or offset >= total:
+                break
+        return round(exposure, 2)
+
+    @staticmethod
+    def get_model_status(_args: EmptyArgs) -> dict[str, Any]:
+        status = model_status()
+        return {
+            "deployed": status["deployed"],
+            "model": status["model"],
+            "target_mode": status["target_mode"],
+            "threshold": status["threshold"],
+            "calibrated": status["calibrated"],
+            "score_warning": status["score_warning"],
+        }
 
     def run(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Validate arguments and run a read-only tool without raising."""
