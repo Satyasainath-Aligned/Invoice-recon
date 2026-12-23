@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -114,6 +115,7 @@ def is_source_comparison(q_low: str) -> bool:
 DATA_HINTS = (
     "vendor", "supplier", "payer", "dataset", "data source", "last sync", "latest sync", "each sync", "nyc",
     "montgomery", "college station", "cook county", "similar", "precedent", "how was", "how were",
+    "recent sync", "most recent", "sync run", "synced",
 )
 GIVE_UP = "Sorry, I couldn't answer that. Please check the project docs or ask your lead."
 
@@ -151,9 +153,21 @@ def run(
     steps: list[dict[str, Any]] = []
     allowed_sources: set[str] = set()
     nudged = False
+    degraded = False
 
     for _ in range(max_steps):  # the evidence nudge below spends one of these steps; the cap never grows
-        reply = llm.complete(system, transcript)
+        try:
+            reply = llm.complete(system, transcript)
+        except Exception as err:  # provider rate limit, outage, bad key, budget: degrade instead of failing the request
+            from recon_ml.llm.gateway import BudgetExceeded
+
+            # A spent budget is a deliberate stop (the API answers 429), not an outage to paper over.
+            if isinstance(llm, OfflineLLM) or isinstance(err, BudgetExceeded):
+                raise
+            logging.getLogger(__name__).warning("LLM unavailable (%s); answering offline", type(err).__name__)
+            llm = OfflineAgentLLM()
+            degraded = True
+            reply = llm.complete(system, transcript)
         replies.append(reply)
         data = parse_json(reply.text)
         if data is None:
@@ -201,6 +215,8 @@ def run(
             if unverified:
                 confident = False
                 answer += f"\n\n_Note: could not verify {', '.join(unverified)} in the retrieved data; please double-check._"
+            if degraded:
+                answer += "\n\n_Note: the AI model was unavailable, so this answer was built directly from live data._"
             return AgentResult(answer, sources, confident, steps), replies
 
     return AgentResult(GIVE_UP, [], False, steps), replies
@@ -222,14 +238,14 @@ class OfflineAgentLLM(OfflineLLM):
                 out = {"tool": "get_invoice", "args": {"invoice_id": invoice_id}}
             elif "how many" in q_low and status:
                 out = {"tool": "count_invoices_by_status", "args": {"status": status}}
+            elif ranking_metric(q_low):  # before the generic exceptions rule: "which vendor has the most open exceptions"
+                out = {"tool": "rank_vendors", "args": {"metric": ranking_metric(q_low), "limit": 5}}
+            elif is_source_comparison(q_low):
+                out = {"tool": "source_summary", "args": {}}
             elif "exception" in q_low and any(w in q_low for w in ("open", "list", "show", "active")):
                 out = {"tool": "list_open_exceptions", "args": {"limit": 5}}
             elif any(w in q_low for w in ("summary", "kpi", "match rate", "exposure", "dashboard")):
                 out = {"tool": "dashboard_summary", "args": {}}
-            elif is_source_comparison(q_low):
-                out = {"tool": "source_summary", "args": {}}
-            elif ranking_metric(q_low):
-                out = {"tool": "rank_vendors", "args": {"metric": ranking_metric(q_low), "limit": 5}}
             elif any(w in q_low for w in DATA_HINTS):
                 out = {"tool": "search_data", "args": {"query": question}}
             else:

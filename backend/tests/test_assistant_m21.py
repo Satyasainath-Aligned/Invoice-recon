@@ -223,3 +223,23 @@ def test_assistant_endpoint_live_db_guardrails_cache_trace_and_budget(
     cleared = client.delete("/api/v1/assistant/history", headers=h)
     assert cleared.status_code == 200 and cleared.json() == {"deleted": 8}
     assert client.get("/api/v1/assistant/history", headers=h).json() == []
+
+
+class _ProviderDownLLM:
+    """Stands in for a provider that is rate limited or unreachable."""
+
+    name = "provider-down"
+
+    def complete(self, *args, **kwargs):
+        raise RuntimeError("429 rate limit reached")
+
+
+def test_agent_degrades_to_offline_answers_when_the_provider_fails(client: TestClient):
+    app = client.app
+    toolbox = Toolbox(app.state.invoice_repo, app.state.recon_repo, app.state.retriever)
+
+    result, _ = A.run("Give me the dashboard summary", toolbox, _ProviderDownLLM())
+
+    assert result.steps, "the offline route should still call a live tool"
+    assert result.answer != A.GIVE_UP
+    assert "AI model was unavailable" in result.answer
