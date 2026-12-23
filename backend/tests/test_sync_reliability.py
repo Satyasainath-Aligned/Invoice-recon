@@ -128,6 +128,7 @@ def _fake_incremental(calls: list[dict[str, Any]]):
 
 def _service(client: TestClient, **kwargs: Any) -> RealDataSyncService:
     state = client.app.state
+    kwargs.setdefault("enabled_sources", ["nyc_hpd"])
     return RealDataSyncService(
         ingestion_service=state.ingestion_service,
         reconciliation_service=state.reconciliation_service,
