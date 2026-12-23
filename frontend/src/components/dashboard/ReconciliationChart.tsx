@@ -30,18 +30,20 @@ export function ReconciliationChart({
 
   return (
     <div className="card">
-      <div className="card-header">
-        <div>
+      <div className="card-header" style={{ gap: 12, flexWrap: "wrap" }}>
+        <div style={{ minWidth: 0 }}>
           <h3 className="card-title">Invoice Status Breakdown</h3>
-          <p className="card-subtitle">Distribution across {totalInvoices} ingested invoices</p>
+          <p className="card-subtitle">
+            Distribution across {totalInvoices.toLocaleString("en-US")} ingested invoices
+          </p>
         </div>
-        <span className="mono" style={{ fontWeight: 700, fontSize: 13.5 }}>
+        <span className="mono" style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: "nowrap" }}>
           {fmtMoney(totalAmount)}
         </span>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 28, flexWrap: "wrap" }}>
-        <svg width={150} height={150} viewBox="0 0 150 150" style={{ flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
+        <svg width={138} height={138} viewBox="0 0 150 150" style={{ flexShrink: 0 }}>
           <circle
             cx="75"
             cy="75"
@@ -76,32 +78,42 @@ export function ReconciliationChart({
             x="75"
             y="71"
             textAnchor="middle"
-            fontSize="22"
+            fontSize={totalInvoices >= 10000 ? "17" : totalInvoices >= 1000 ? "19" : "22"}
             fontWeight="700"
             fill="var(--text-primary)"
           >
-            {totalInvoices}
+            {totalInvoices.toLocaleString("en-US")}
           </text>
           <text x="75" y="90" textAnchor="middle" fontSize="11.5" fill="var(--text-muted)">
             Invoices
           </text>
         </svg>
 
-        <div style={{ flex: 1, minWidth: 210, display: "flex", flexDirection: "column", gap: 14 }}>
-          {ordered.map((item) => {
+        <div
+          style={{
+            flex: 1,
+            minWidth: 220,
+            display: "grid",
+            gridTemplateColumns: "auto auto minmax(0, 1fr)",
+            alignItems: "center",
+          }}
+        >
+          {ordered.map((item, idx) => {
             const meta = STATUS_META[item.status];
+            const borderStyle =
+              idx < ordered.length - 1 ? "1px solid var(--border-subtle)" : "none";
             return (
-              <div
-                key={item.status}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingBottom: 10,
-                  borderBottom: "1px solid var(--border-subtle)",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div key={item.status} style={{ display: "contents" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "10px 14px 10px 0",
+                    borderBottom: borderStyle,
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   <span
                     style={{
                       width: 9,
@@ -109,16 +121,40 @@ export function ReconciliationChart({
                       borderRadius: "50%",
                       background: meta.color,
                       display: "inline-block",
+                      flexShrink: 0,
                     }}
                   />
                   <span style={{ fontWeight: 600 }}>{meta.label}</span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <span style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{item.count} inv</span>
-                  <span className="mono" style={{ fontWeight: 600 }}>
-                    {fmtMoney(item.amount)}
-                  </span>
-                </div>
+                <span
+                  className="tabular"
+                  style={{
+                    color: "var(--text-muted)",
+                    fontSize: 12.5,
+                    whiteSpace: "nowrap",
+                    textAlign: "right",
+                    padding: "10px 14px 10px 0",
+                    borderBottom: borderStyle,
+                  }}
+                >
+                  {item.count.toLocaleString("en-US")} inv
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 13,
+                    whiteSpace: "nowrap",
+                    textAlign: "right",
+                    padding: "10px 0",
+                    borderBottom: borderStyle,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                  title={fmtMoney(item.amount)}
+                >
+                  {fmtMoney(item.amount)}
+                </span>
               </div>
             );
           })}

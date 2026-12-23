@@ -17,6 +17,8 @@ export function KpiCard({
   footer?: React.ReactNode;
   onClick?: () => void;
 }) {
+  const text = String(value);
+
   return (
     <div
       className="kpi-card"
@@ -27,7 +29,9 @@ export function KpiCard({
         <span>{title}</span>
         {icon}
       </div>
-      <div className="kpi-value mono">{value}</div>
+      <div className="kpi-value tabular" title={text}>
+        {value}
+      </div>
       {progressPercent !== undefined && (
         <div className="progress-track">
           <div

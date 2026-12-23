@@ -9,7 +9,6 @@ import { DailyBriefingCard } from "../components/dashboard/DailyBriefingCard";
 import { ExceptionBreakdownChart } from "../components/dashboard/ExceptionBreakdownChart";
 import { KpiCard } from "../components/dashboard/KpiCard";
 import { RealDataSyncCard } from "../components/dashboard/RealDataSyncCard";
-import { RiskModelCard } from "../components/dashboard/RiskModelCard";
 import { RecentActivityFeed } from "../components/dashboard/RecentActivityFeed";
 import { ReconciliationChart } from "../components/dashboard/ReconciliationChart";
 import { AuditLogItem, DashboardAging, DashboardCharts, DashboardSummary } from "../types/dashboard";
@@ -112,8 +111,6 @@ export function DashboardPage({ refreshKey = 0 }: { refreshKey?: number }) {
 
       {/* Live External Real-Data Feed & Daily Auto-Sync */}
       <RealDataSyncCard onSynced={() => setLocalRefresh((n) => n + 1)} />
-
-      <RiskModelCard />
 
       {/* Bottom Row: Top Vendors + Last Run / Activity */}
       <div className="grid-dashboard-bottom">
