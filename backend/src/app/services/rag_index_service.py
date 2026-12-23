@@ -393,6 +393,30 @@ class RagIndexService:
     def rank_vendors(self, metric: str, limit: int = 5, origin: str | None = None) -> list[dict[str, Any]]:
         return self.repo.rank_vendors(metric, limit, origin)
 
+    def source_summary(self) -> list[dict[str, Any]]:
+        """Exact per-source numbers straight from SQL (never from retrieved prose): what each feed brought in."""
+        digests = self.repo.source_digests()
+        out: list[dict[str, Any]] = []
+        for s in digests[0]["sources"] if digests else []:
+            total = s["invoice_count"] or 0
+            info = _source_info(s["origin"])
+            out.append(
+                {
+                    "id": f"source:{s['origin']}",
+                    "source": s["origin"],
+                    "label": info.get("label") or s["origin"],
+                    "invoices": total,
+                    "vendors": s["vendor_count"],
+                    "total_amount": round(float(s["total_amount"] or 0), 2),
+                    "matched": s["matched_count"] or 0,
+                    "open": s["open_count"] or 0,
+                    "in_exception": s["exception_count"] or 0,
+                    "exception_rate_pct": round(100.0 * (s["exception_count"] or 0) / total, 1) if total else 0.0,
+                    "last_ingested": str(s["last_ingested"])[:19],
+                }
+            )
+        return out
+
     def status(self) -> dict[str, Any]:
         stats = self.repo.stats()
         current = self.repo.fingerprint()

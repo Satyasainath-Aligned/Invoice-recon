@@ -221,6 +221,37 @@ def test_rank_vendors_is_exact_and_matches_sql(index, db_engine):
         index.rank_vendors("bogus")
 
 
+def test_source_summary_is_exact_and_comparison_questions_use_it(client, db_engine, seeded_tokens):
+    from recon_ml.llm.agent import is_source_comparison
+
+    assert is_source_comparison("what did each data source bring in and how do they compare?")
+    assert is_source_comparison("compare the sources")
+    assert not is_source_comparison("how many open invoices are there")
+
+    seed_sample_data(db_engine)
+    client.post("/api/v1/reconcile/run", headers=seeded_tokens["clerk"])
+    with db_engine.begin() as conn:  # make the ledger multi-source like a real synced one
+        conn.execute(invoices.update().where(invoices.c.invoice_id.in_(["INV-001", "INV-002", "INV-003"])).values(origin="nyc_hpd"))
+    svc = RagIndexService(RagRepository(db_engine), HashingEmbedder(), min_refresh_seconds=0)
+    rows = {r["source"]: r for r in svc.source_summary()}
+    with db_engine.connect() as conn:
+        expect = conn.execute(text("select count(*), coalesce(sum(amount),0) from invoices where origin='nyc_hpd'")).one()
+        statuses = dict(conn.execute(text("select status, count(*) from invoices where origin='nyc_hpd' group by status")).all())
+    nyc = rows["nyc_hpd"]
+    assert nyc["invoices"] == expect[0] == 3 and nyc["total_amount"] == round(expect[1], 2)
+    assert (nyc["matched"], nyc["open"], nyc["in_exception"]) == tuple(statuses.get(s, 0) for s in ("matched", "open", "exception"))
+    assert nyc["id"] == "source:nyc_hpd"
+
+    res = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "What did each data source bring in and how do they compare?"},
+        headers=seeded_tokens["viewer"],
+    )
+    body = res.json()
+    assert "source_summary" in body["tools"] and "source:nyc_hpd" in body["sources"]
+    assert "3 invoices" in body["answer"]
+
+
 def test_ranking_question_routes_to_rank_vendors_and_cites_vendors(client, db_engine, seeded_tokens):
     from recon_ml.llm.agent import ranking_metric
 
@@ -251,6 +282,51 @@ def test_numbers_in_answers_must_be_traceable_to_tool_output():
     assert ungrounded_numbers("5 vendors listed", "q", steps) == []  # small counts may be derived from a list
     assert ungrounded_numbers("anything 999999", "q", []) == []  # no evidence step, nothing to verify against
     assert ungrounded_numbers("you asked about 4242", "show me 4242", steps) == []
+
+
+def test_scaled_forms_of_grounded_figures_are_accepted():
+    from recon_ml.llm.agent import ungrounded_numbers
+
+    steps = [{"tool": "t", "args": {}, "result": {"text": "total 2,024,180.79 and 856,288.88"}}]
+    assert ungrounded_numbers("about $2.02M, or 2,024K", "q", steps) == []
+    assert ungrounded_numbers("roughly $856.3k", "q", steps) == []
+    assert ungrounded_numbers("about $3.5M", "q", steps) == ["3.5"]
+
+
+def test_answer_without_any_tool_result_is_dropped_after_one_nudge():
+    from recon_ml.llm import agent as A
+    from recon_ml.llm.client import Reply
+
+    class Stubborn:
+        calls = 0
+
+        def complete(self, system, transcript, **_k):
+            Stubborn.calls += 1
+            self.last = transcript
+            return Reply('{"answer": "Vendor XYZ Corp has the most.", "sources": [], "confident": true}', "x", None, None)
+
+    class Tools:
+        specs = {"rank_vendors": ()}
+
+        def describe(self):
+            return "- rank_vendors"
+
+        def run(self, *_a):
+            raise AssertionError("no tool should run")
+
+    llm = Stubborn()
+    result, replies = A.run("Which vendor has the most open exceptions?", Tools(), llm)
+    assert result.answer == A.GIVE_UP and result.confident is False and len(replies) == 2
+    assert "rank_vendors with metric open_exceptions" in llm.last  # the nudge names the exact tool
+
+
+def test_recency_applies_to_sync_and_run_kinds_even_when_the_caller_filters_by_kind():
+    emb = HashingEmbedder()
+    docs = [DataDoc(f"run:{n}", "run", f"Reconciliation run #{n} completed, 755 invoices considered") for n in (1, 3, 11, 16)]
+    docs += [DataDoc("invoice:INV-100", "invoice", "Invoice INV-100 from Acme")]
+    r = DataRetriever(docs, emb.embed([d.text for d in docs]), emb)
+    assert r.search("most recent run", k=1, kinds={"run"})[0].key == "run:16"
+    assert [h.key for h in r.search("latest sync results", k=3, kinds={"run"})][:1] == ["run:16"]
 
 
 def test_unverified_figure_lowers_confidence_and_is_flagged():

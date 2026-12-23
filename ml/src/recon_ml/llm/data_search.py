@@ -61,9 +61,24 @@ INTENT_KINDS: dict[str, tuple[str, ...]] = {
 INTENT_BOOST = 1.6
 NAME_BOOST = 2.5
 KEY_BOOST = 3.0
-RECENT_BOOST = 2.0
 _TITLE = re.compile(r"^Vendor '([^']+)'")
 _RECENT = re.compile(r"\b(latest|last|most recent|recent|newest|just now)\b")
+
+
+RECENT_WEIGHTS = (3.0, 2.0, 1.5)  # newest, second newest, third newest (per kind)
+
+
+def _recency_weights(recent: list[tuple[str, float]], by_key: dict[str, Any]) -> dict[str, float]:
+    """Boost per key for `recent` (listed newest-first within each kind): decisive for the newest, fading after."""
+    seen: dict[str, int] = {}
+    weights: dict[str, float] = {}
+    for key, _score in recent:
+        kind = by_key[key].kind
+        rank = seen.get(kind, 0)
+        seen[kind] = rank + 1
+        if rank < len(RECENT_WEIGHTS):
+            weights[key] = RECENT_WEIGHTS[rank]
+    return weights
 
 
 def _num(key: str) -> int | None:
@@ -174,12 +189,14 @@ class DataRetriever:
                 self._titles.setdefault(_norm_name(m.group(1)), []).append(i)
         self._max_title_words = max((t.count(" ") + 1 for t in self._titles), default=1)
         # newest sync/run per kind, from the monotonically increasing numeric id in the key ("sync:43")
-        self._latest: dict[str, str] = {}
+        newest: dict[str, list[tuple[int, str]]] = {}
         for d in docs:
-            if d.kind in ("sync", "run"):
-                n = _num(d.key)
-                if n is not None and (d.kind not in self._latest or n > (_num(self._latest[d.kind]) or -1)):
-                    self._latest[d.kind] = d.key
+            n = _num(d.key) if d.kind in ("sync", "run") else None
+            if n is not None:
+                newest.setdefault(d.kind, []).append((n, d.key))
+        self._latest: dict[str, list[str]] = {
+            kind: [key for _n, key in sorted(items, reverse=True)[:3]] for kind, items in newest.items()
+        }
 
         if _np is not None and len(vectors):
             self._matrix = _np.asarray(vectors, dtype="float32")
@@ -280,9 +297,16 @@ class DataRetriever:
         named = self._named(q_low, codes, pool)
         recent: list[tuple[str, float]] = []
         if _RECENT.search(q_low):
-            # only when the question is about syncs/runs, and only kinds the caller allowed
-            recent = [(key, 1.0) for kind, key in self._latest.items() if kind in boost and (kinds is None or kind in kinds)]
-        keyhit_keys, named_keys, recent_keys = ({key for key, _ in r} for r in (keyhit, named, recent))
+            # the newest few syncs/runs when the question is about them (by words, or by the caller's kind filter)
+            recent = [
+                (key, 1.0)
+                for kind, keys in self._latest.items()
+                if (kind in boost or (kinds is not None and kind in kinds)) and (kinds is None or kind in kinds)
+                for key in keys
+            ]
+        keyhit_keys, named_keys = ({key for key, _ in r} for r in (keyhit, named))
+        # decisive, decaying boost: the newest record must beat look-alike older ones that tie on text
+        recent_weight = _recency_weights(recent, self.by_key)
 
         fused = _rrf([r for r in (dense, keyword, exact, intent_dense, intent_keyword, named, recent, keyhit) if r])
         if boost or named or recent or keyhit:
@@ -294,7 +318,7 @@ class DataRetriever:
                         * (INTENT_BOOST if (self.by_key[key].kind in boost and not ids) else 1.0)  # an ID beats topical guesses
                         * (KEY_BOOST if key in keyhit_keys else 1.0)
                         * (NAME_BOOST if key in named_keys else 1.0)
-                        * (RECENT_BOOST if key in recent_keys else 1.0),
+                        * recent_weight.get(key, 1.0),
                     )
                     for key, score in fused
                 ),

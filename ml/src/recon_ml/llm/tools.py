@@ -91,7 +91,9 @@ class Toolbox:
         if data_index is not None:
             self.specs["search_data"] = (
                 "Semantic search over the synced data: vendors, invoices, payments, exceptions (with how they were "
-                f"resolved), data-source digests and sync runs. Optional kinds filter: {', '.join(DATA_KINDS)}.",
+                f"resolved), data-source digests and sync runs. Optional kinds filter: {', '.join(DATA_KINDS)}; leave "
+                "kinds empty unless the question names one kind (a question about a sync is about 'sync' events, not "
+                "'run' reconciliation runs; use both or neither when unsure).",
                 SearchDataArgs,
                 self.search_data,
             )
@@ -104,6 +106,17 @@ class Toolbox:
                 RankVendorsArgs,
                 self.rank_vendors,
             )
+
+        if data_index is not None and hasattr(data_index, "source_summary"):
+            self.specs["source_summary"] = (
+                "Exact per-data-source totals (invoices, vendors, amount, matched/open/exception counts, exception rate, "
+                "last ingested). Use to compare sources or say what each feed brought in; no arguments.",
+                EmptyArgs,
+                self.source_summary,
+            )
+
+    def source_summary(self, _args: EmptyArgs) -> dict[str, Any]:
+        return {"sources": self.data_index.source_summary()}
 
     def rank_vendors(self, args: RankVendorsArgs) -> dict[str, Any]:
         rows = self.data_index.rank_vendors(args.metric, args.limit, args.origin)
