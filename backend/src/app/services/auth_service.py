@@ -1,10 +1,16 @@
 """Authentication, registration, and user role management business logic."""
+
 from typing import Any
 
 from fastapi import HTTPException
 
-from app.core.security import create_access_token, hash_password, unauthorized, verify_password
-from app.models.auth import RegisterIn
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    unauthorized,
+    verify_password,
+)
+from app.models.auth import AdminCreateUserIn, RegisterIn
 from app.repositories.user_repo import UserRepository
 
 
@@ -47,20 +53,46 @@ class AuthService:
             "user": public_user,
         }
 
+    def admin_create_user(
+        self, payload: AdminCreateUserIn, acting_user_id: int
+    ) -> dict[str, Any]:
+        """Create a user with the role chosen by an admin."""
+        if self.user_repo.get_by_username(payload.username) is not None:
+            raise HTTPException(status_code=409, detail="Username is already taken")
+        if self.user_repo.get_by_email(payload.email) is not None:
+            raise HTTPException(status_code=409, detail="Email is already registered")
+
+        return self.user_repo.create(
+            username=payload.username,
+            email=payload.email,
+            full_name=payload.full_name,
+            password_hash=hash_password(payload.password),
+            role=payload.role,
+            is_active=True,
+        )
+
     def list_users(self) -> list[dict[str, Any]]:
         return self.user_repo.list_all()
 
-    def update_role(self, user_id: int, role: str, acting_user_id: int) -> dict[str, Any]:
+    def update_role(
+        self, user_id: int, role: str, acting_user_id: int
+    ) -> dict[str, Any]:
         if user_id == acting_user_id and role != "admin":
-            raise HTTPException(status_code=400, detail="Admin cannot demote themselves")
+            raise HTTPException(
+                status_code=400, detail="Admin cannot demote themselves"
+            )
         updated = self.user_repo.update_role(user_id, role)
         if updated is None:
             raise HTTPException(status_code=404, detail=f"User {user_id} not found")
         return updated
 
-    def update_status(self, user_id: int, is_active: bool, acting_user_id: int) -> dict[str, Any]:
+    def update_status(
+        self, user_id: int, is_active: bool, acting_user_id: int
+    ) -> dict[str, Any]:
         if user_id == acting_user_id and not is_active:
-            raise HTTPException(status_code=400, detail="Admin cannot deactivate themselves")
+            raise HTTPException(
+                status_code=400, detail="Admin cannot deactivate themselves"
+            )
         updated = self.user_repo.update_status(user_id, is_active)
         if updated is None:
             raise HTTPException(status_code=404, detail=f"User {user_id} not found")

@@ -1,11 +1,20 @@
 """Authentication, registration, and admin user-management endpoints."""
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.core.security import get_current_user, require_role
-from app.models.auth import LoginIn, RegisterIn, RoleUpdateIn, StatusUpdateIn, TokenOut, UserOut
+from app.models.auth import (
+    AdminCreateUserIn,
+    LoginIn,
+    RegisterIn,
+    RoleUpdateIn,
+    StatusUpdateIn,
+    TokenOut,
+    UserOut,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -45,7 +54,23 @@ def list_users(
     """List all user accounts (admin only)."""
     return request.app.state.auth_service.list_users()
 
-
+@router.post("/users", response_model=UserOut, status_code=201)
+def create_user(
+    body: AdminCreateUserIn,
+    request: Request,
+    admin: dict[str, Any] = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Create a user with an explicit role (admin only)."""
+    created = request.app.state.auth_service.admin_create_user(body, admin["user_id"])
+    request.app.state.audit_repo.log(
+        user_id=admin["user_id"],
+        action="create_user",
+        entity_type="user",
+        entity_id=str(created["user_id"]),
+        summary=f"Created user {created['username']} with role {created['role']}",
+    )
+    return created
+    
 @router.patch("/users/{user_id}/role", response_model=UserOut)
 def update_user_role(
     user_id: int,
@@ -54,7 +79,9 @@ def update_user_role(
     admin: dict[str, Any] = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Change a user's RBAC role (admin only)."""
-    return request.app.state.auth_service.update_role(user_id, body.role, admin["user_id"])
+    return request.app.state.auth_service.update_role(
+        user_id, body.role, admin["user_id"]
+    )
 
 
 @router.patch("/users/{user_id}/status", response_model=UserOut)
@@ -65,4 +92,6 @@ def update_user_status(
     admin: dict[str, Any] = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Enable or disable a user account (admin only)."""
-    return request.app.state.auth_service.update_status(user_id, body.is_active, admin["user_id"])
+    return request.app.state.auth_service.update_status(
+        user_id, body.is_active, admin["user_id"]
+    )
