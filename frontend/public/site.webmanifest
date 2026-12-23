@@ -1,0 +1,13 @@
+{
+  "name": "ReconFlow",
+  "short_name": "ReconFlow",
+  "description": "Invoice and payment reconciliation",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F1A",
+  "theme_color": "#26215C",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/favicon-32.png", "sizes": "32x32", "type": "image/png" }
+  ]
+}

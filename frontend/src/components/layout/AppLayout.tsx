@@ -17,6 +17,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { dashboardApi } from "../../api/dashboardApi";
 import { reconciliationApi } from "../../api/reconciliationApi";
 import { useAuth } from "../../context/AuthContext";
+import { BrandMark } from "../BrandMark";
 import { AssistantDrawer } from "../assistant/AssistantDrawer";
 import { ThemeToggle } from "../common/ThemeToggle";
 import { PaymentUploadModal } from "../payments/PaymentUploadModal";
@@ -122,7 +123,7 @@ export function AppLayout({
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="brand-icon">
-            <Landmark size={17} />
+            <BrandMark size={30} />
           </div>
           <span>ReconFlow</span>
         </div>
