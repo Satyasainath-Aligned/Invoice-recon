@@ -1,4 +1,4 @@
-import { ApiClientError } from "../../types/api";
+﻿import { ApiClientError } from "../../types/api";
 
 function shortFieldName(field: string): string {
   const parts = field.split(".");
@@ -45,7 +45,7 @@ export function ErrorBanner({
         )}
       </div>
       {onDismiss && (
-        <button className="link-btn" style={{ color: "#9f1239" }} onClick={onDismiss}>
+        <button className="link-btn" style={{ color: "var(--rose)" }} onClick={onDismiss}>
           Dismiss
         </button>
       )}

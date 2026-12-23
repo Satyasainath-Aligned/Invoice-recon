@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     String,
@@ -219,6 +220,22 @@ Index(
     sqlite_where=text("status = 'pending'"),
     postgresql_where=text("status = 'pending'"),
 )
+
+# Derived RAG corpus for the assistant: one row per vendor / invoice / payment / exception / source / sync run.
+# Safe to delete and rebuild at any time (it is computed from the ledger); content_hash lets a re-index
+# embed only the rows whose text actually changed.
+rag_documents = Table(
+    "rag_documents",
+    metadata,
+    Column("doc_key", String(80), primary_key=True),
+    Column("kind", String(20), nullable=False),
+    Column("text", Text, nullable=False),
+    Column("content_hash", String(64), nullable=False),
+    Column("embedding", LargeBinary, nullable=False),
+    Column("embedder", String(80), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+Index("ix_rag_documents_kind", rag_documents.c.kind)
 
 
 def show_sql(dialect_name: str = "sqlite") -> str:

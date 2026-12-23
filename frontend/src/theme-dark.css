@@ -1,0 +1,227 @@
+/* Dark theme. The app is colour-variable driven, so most of it follows these overrides automatically;
+   the rules below the variables fix the few places that hard-code light colours. */
+:root[data-theme="dark"] {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111a2e;
+  --bg-subtle: #1a2540;
+  --border-subtle: #243049;
+  --border-strong: #34425f;
+  --text-primary: #e6ebf5;
+  --text-secondary: #b3bdd1;
+  --text-muted: #8a96ad;
+  --accent-primary: #818cf8;
+  --accent-hover: #a5b4fc;
+  --accent-soft: #1e2347;
+  --emerald: #34d399;
+  --emerald-soft: #0f2a24;
+  --amber: #fbbf24;
+  --amber-soft: #2e2410;
+  --rose: #fb7185;
+  --rose-soft: #331520;
+  --blue: #60a5fa;
+  --blue-soft: #14233f;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="dark"] body {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] table.data-table th {
+  background: var(--bg-subtle);
+}
+:root[data-theme="dark"] table.data-table tbody tr.clickable:hover {
+  background: var(--bg-subtle);
+}
+:root[data-theme="dark"] .dropzone {
+  background: var(--bg-subtle);
+}
+:root[data-theme="dark"] .pill-tab.active {
+  border-color: var(--accent-primary);
+}
+
+:root[data-theme="dark"] .banner.error {
+  color: #fecdd3;
+  border-color: #6b2336;
+}
+:root[data-theme="dark"] .banner.success {
+  color: #a7f3d0;
+  border-color: #1d5c49;
+}
+:root[data-theme="dark"] .banner.info {
+  color: #bfdbfe;
+  border-color: #27467a;
+}
+:root[data-theme="dark"] .btn-danger-outline {
+  border-color: #6b2336;
+}
+
+:root[data-theme="dark"] .overlay {
+  background: rgba(2, 6, 23, 0.7);
+}
+
+/* Landing page */
+:root[data-theme="dark"] .landing-nav {
+  background: rgba(11, 17, 32, 0.9);
+}
+:root[data-theme="dark"] .landing-btn-soft {
+  border-color: var(--border-strong);
+}
+:root[data-theme="dark"] .landing-btn-soft:hover {
+  background: #262d5c;
+}
+:root[data-theme="dark"] .landing-connector-line {
+  border-top-color: #1d5c49;
+}
+:root[data-theme="dark"] .landing-quarantine-err {
+  color: #fda4af;
+}
+
+/* Inputs keep native controls (date pickers, scrollbars) readable */
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea {
+  color-scheme: dark;
+}
+
+/* Sidebar, topbar, drawer and tooltips follow the variables; make sure shadows/overlays suit dark */
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .modal {
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme="dark"] ::selection {
+  background: rgba(129, 140, 248, 0.35);
+}
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: #34425f;
+  border-radius: 8px;
+}
+:root[data-theme="dark"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.topbar-actions .btn {
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ the venom bleed
+   The new theme is revealed by a clip-path animated from script (see ThemeContext). Turn off the
+   browser's default cross-fade so only the bleeding edge is visible. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* ------------------------------------------------------------------ animated day/night pill */
+.theme-pill {
+  position: relative;
+  width: 62px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #bae6fd 0%, #fde68a 100%);
+  transition: background 0.6s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.15);
+}
+.theme-pill.is-dark {
+  background: linear-gradient(135deg, #1e1b4b 0%, #0b1120 100%);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6), 0 0 14px rgba(129, 140, 248, 0.25);
+}
+.theme-pill:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+.theme-pill:active .theme-pill-thumb {
+  width: 30px; /* the thumb stretches like a drop of liquid while pressed */
+}
+.theme-pill-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
+  transition: transform 0.55s cubic-bezier(0.68, -0.4, 0.27, 1.4), width 0.2s ease, background 0.5s ease;
+}
+.theme-pill.is-dark .theme-pill-thumb {
+  transform: translateX(32px);
+  background: #c7d2fe;
+  box-shadow: 0 0 10px rgba(165, 180, 252, 0.7);
+}
+.theme-pill-icon {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  transition: opacity 0.4s ease, transform 0.5s ease;
+  pointer-events: none;
+}
+.theme-pill-icon.sun {
+  right: 8px;
+  color: #b45309;
+}
+.theme-pill-icon.moon {
+  left: 8px;
+  color: #c7d2fe;
+}
+.theme-pill.is-light .theme-pill-icon.moon,
+.theme-pill.is-dark .theme-pill-icon.sun {
+  opacity: 0;
+  transform: translateY(-50%) scale(0.4) rotate(-90deg);
+}
+.theme-pill-stars i {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #e0e7ff;
+  opacity: 0;
+  transition: opacity 0.6s ease 0.2s;
+  animation: theme-twinkle 2.4s ease-in-out infinite;
+}
+.theme-pill-stars i:nth-child(1) {
+  top: 7px;
+  left: 26px;
+}
+.theme-pill-stars i:nth-child(2) {
+  top: 19px;
+  left: 20px;
+  animation-delay: 0.8s;
+}
+.theme-pill-stars i:nth-child(3) {
+  top: 11px;
+  left: 14px;
+  animation-delay: 1.5s;
+}
+.theme-pill.is-dark .theme-pill-stars i {
+  opacity: 1;
+}
+@keyframes theme-twinkle {
+  50% {
+    transform: scale(1.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-pill,
+  .theme-pill-thumb,
+  .theme-pill-icon,
+  .theme-pill-stars i {
+    transition: none;
+    animation: none;
+  }
+}

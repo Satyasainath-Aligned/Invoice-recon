@@ -11,6 +11,13 @@ from app.db.seed import seed_initial_users
 from app.main import create_app
 
 
+@pytest.fixture(autouse=True)
+def _offline_ai(monkeypatch) -> None:
+    """Tests never call a real LLM or embedding API, whatever a developer put in their local .env."""
+    monkeypatch.setenv("LLM_PROVIDER", "offline")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "hashing")
+
+
 @pytest.fixture()
 def db_engine(tmp_path, monkeypatch) -> Generator[Engine, None, None]:
     """Create a fresh per-test SQLite database with the full schema applied."""

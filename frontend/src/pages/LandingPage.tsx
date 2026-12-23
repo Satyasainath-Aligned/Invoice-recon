@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ThemeToggle } from "../components/common/ThemeToggle";
 import { useAuth } from "../context/AuthContext";
 
 const PIPELINE_STEPS = [
@@ -61,6 +62,7 @@ export function LandingPage() {
             <span>ReconFlow</span>
           </Link>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <ThemeToggle />
             {!user && (
               <Link to="/register" className="btn btn-outline btn-sm">
                 Create Account

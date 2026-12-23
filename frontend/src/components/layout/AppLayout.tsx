@@ -18,6 +18,7 @@ import { dashboardApi } from "../../api/dashboardApi";
 import { reconciliationApi } from "../../api/reconciliationApi";
 import { useAuth } from "../../context/AuthContext";
 import { AssistantDrawer } from "../assistant/AssistantDrawer";
+import { ThemeToggle } from "../common/ThemeToggle";
 import { PaymentUploadModal } from "../payments/PaymentUploadModal";
 
 const PAGE_HEADERS: Record<string, { title: string; subtitle: string }> = {
@@ -220,6 +221,7 @@ export function AppLayout({
             <span className="topbar-subtitle">{header.subtitle}</span>
           </div>
           <div className="topbar-actions">
+            <ThemeToggle />
             <button className="btn btn-outline" onClick={() => setShowAssistant(true)}>
               <Bot size={15} />
               Ask AI
