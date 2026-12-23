@@ -1,0 +1,250 @@
+/* Responsive layer. Loaded last. Breakpoints: 1024 (tablet), 720 (large phone), 480 (small phone). */
+
+.nav-toggle,
+.sidebar-backdrop {
+  display: none;
+}
+
+/* Never let a stray wide element create sideways page scroll. */
+html,
+body {
+  overflow-x: hidden;
+}
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+/* Grid children may shrink below their content, so wide tables scroll inside their card
+   instead of stretching the whole column past the screen. */
+.grid-4 > *,
+.grid-2 > *,
+.grid-dashboard-bottom > *,
+.card {
+  min-width: 0;
+}
+.badge {
+  max-width: 100%;
+}
+
+/* ---------- Tablet and below: sidebar becomes an off-canvas panel ---------- */
+@media (max-width: 1024px) {
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 60;
+    width: min(290px, 84vw);
+    transform: translateX(-102%);
+    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    box-shadow: var(--shadow-lg);
+  }
+  .sidebar.open {
+    transform: none;
+  }
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(2, 6, 20, 0.55);
+    backdrop-filter: blur(2px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .sidebar-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .nav-toggle:hover {
+    border-color: var(--border-strong);
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    padding: 12px 18px;
+  }
+  .topbar-title-group {
+    flex: 1;
+    min-width: 0;
+  }
+  .topbar-title {
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-subtitle {
+    display: none;
+  }
+  .page-content {
+    padding: 18px 18px 32px;
+  }
+  .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- Large phone ---------- */
+@media (max-width: 720px) {
+  .topbar-actions {
+    gap: 6px;
+  }
+  /* Action buttons collapse to icons; each keeps an aria-label. */
+  .topbar-actions .btn .btn-label {
+    display: none;
+  }
+  .topbar-actions .btn {
+    padding-inline: 11px;
+    min-height: 40px;
+  }
+
+  .page-content {
+    padding: 14px 12px 28px;
+  }
+  .grid-4,
+  .grid-2,
+  .grid-dashboard-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .badge.mono {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Toolbars stack and their controls fill the row. */
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .toolbar > *,
+  .toolbar input,
+  .toolbar select {
+    max-width: 100%;
+  }
+  .toolbar input[type="text"],
+  .toolbar input[type="search"],
+  .toolbar select {
+    width: 100%;
+  }
+  /* Filter pills scroll sideways instead of wrapping into a tall block. */
+  .filter-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .pill-tab {
+    flex-shrink: 0;
+    min-height: 36px;
+  }
+
+  /* Tables scroll inside their card, with a lighter touch target and tighter cells. */
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  table.data-table th,
+  table.data-table td {
+    padding: 9px 10px;
+  }
+
+  /* Modals become bottom sheets; the assistant drawer goes full width. */
+  .overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+  }
+  .drawer {
+    max-width: 100%;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+    border-left: none;
+  }
+
+  /* Comfortable tap targets and no iOS zoom on focus. */
+  .btn,
+  .link-btn {
+    min-height: 40px;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* ---------- Small phone ---------- */
+@media (max-width: 480px) {
+  .topbar {
+    padding: 10px 12px;
+  }
+  .landing-container {
+    padding: 0 16px;
+  }
+  .landing-nav-inner {
+    height: 58px;
+  }
+  /* The nav keeps brand, theme toggle and the main action; the secondary link moves out of the way. */
+  .landing-nav-inner .btn-outline {
+    display: none;
+  }
+  .landing-title {
+    font-size: clamp(2rem, 9.5vw, 2.6rem);
+  }
+  .landing-cta-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .landing-stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .landing-stat {
+    padding: 16px 14px;
+  }
+  .landing-feature-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .landing-cta-banner {
+    padding: 24px 20px;
+  }
+  .auth-card {
+    padding: 22px 18px;
+  }
+}
+
+/* Short landscape phones: keep the off-canvas nav usable. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .sidebar-nav {
+    padding-block: 8px;
+  }
+  .sidebar-brand {
+    padding-block: 10px;
+  }
+}
