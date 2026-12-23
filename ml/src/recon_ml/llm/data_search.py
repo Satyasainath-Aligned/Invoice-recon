@@ -11,6 +11,7 @@ The retriever is generic: it knows nothing about invoices or vendors, only about
 from __future__ import annotations
 
 import heapq
+import logging
 import math
 import re
 from array import array
@@ -20,6 +21,8 @@ from typing import Any
 
 from recon_ml.llm.client import WORD, words
 from recon_ml.llm.embeddings import Embedder
+
+logger = logging.getLogger(__name__)
 
 try:  # optional speed-up; the pure-Python path below is always available
     import numpy as _np
@@ -161,10 +164,19 @@ class DataRetriever:
     names are dictionary lookups, and (with numpy) dense search is one matrix-vector product plus a top-k partition.
     """
 
-    def __init__(self, docs: list[DataDoc], vectors: list[list[float]], embedder: Embedder):
-        if len(docs) != len(vectors):
+    def __init__(
+        self,
+        docs: list[DataDoc],
+        vectors: list[list[float]] | None,
+        embedder: Embedder,
+        dense_backend: Any = None,
+    ):
+        """`dense_backend` (anything with `query(vector, kinds, k)`, e.g. ChromaDataIndex) replaces the in-memory
+        vectors: pass `vectors=None` with it. Without a backend the vectors are searched in memory."""
+        if dense_backend is None and (vectors is None or len(docs) != len(vectors)):
             raise ValueError("docs and vectors must have the same length")
         self.docs = docs
+        self._backend = dense_backend
         self.by_key = {d.key: d for d in docs}
         self.embedder = embedder
         self.keys = [d.key for d in docs]
@@ -198,12 +210,14 @@ class DataRetriever:
             kind: [key for _n, key in sorted(items, reverse=True)[:3]] for kind, items in newest.items()
         }
 
-        if _np is not None and len(vectors):
+        self._matrix = None
+        self._vectors = None
+        if dense_backend is not None:
+            pass
+        elif _np is not None and len(vectors):
             self._matrix = _np.asarray(vectors, dtype="float32")
             self._codes_np = _np.frombuffer(self._codes, dtype="uint8")
-            self._vectors = None
         else:
-            self._matrix = None
             self._vectors = vectors
 
     def __len__(self) -> int:
@@ -223,6 +237,13 @@ class DataRetriever:
     def _dense(self, query_vec: list[float], codes: set[int] | None, k: int) -> list[tuple[str, float]]:
         if k <= 0:
             return []
+        if self._backend is not None:
+            kinds = None if codes is None else {name for name, code in self._kind_code.items() if code in codes}
+            try:
+                return self._backend.query(query_vec, kinds, k)
+            except Exception:  # a vector store hiccup degrades to keyword/ID search instead of failing the question
+                logger.warning("vector store query failed; continuing without dense results", exc_info=True)
+                return []
         if self._matrix is not None:
             sims = self._matrix @ _np.asarray(query_vec, dtype="float32")
             if codes is not None:

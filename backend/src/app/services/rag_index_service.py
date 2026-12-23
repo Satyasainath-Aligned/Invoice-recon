@@ -274,6 +274,9 @@ class RagIndexService:
         self._last_result: dict[str, Any] | None = None
         self._last_error: str | None = None
         self._embedder_error: str | None = None
+        self._chroma: Any = None
+        self._chroma_for: str | None = None
+        self._vector_error: str | None = None
 
     @property
     def embedder(self) -> Embedder:
@@ -303,6 +306,12 @@ class RagIndexService:
         started = time.monotonic()
         with self._lock:
             embedder = self.embedder
+            vector_index = self._vector_index(embedder)
+            if full and vector_index is not None:
+                try:
+                    vector_index.reset()
+                except Exception as exc:
+                    self._vector_error = f"{type(exc).__name__}: {exc}"[:300]
             docs = self.build_documents()
             stored = self.repo.stored_hashes()
             fingerprint = self.repo.fingerprint()
@@ -327,8 +336,20 @@ class RagIndexService:
                         for d, vec in zip(batch, vectors)
                     ]
                 )
+                if vector_index is not None:
+                    try:
+                        vector_index.upsert([d.key for d in batch], [d.kind for d in batch], vectors)
+                    except Exception as exc:  # the table has the vectors; _load_retriever reconciles Chroma
+                        self._vector_error = f"{type(exc).__name__}: {exc}"[:300]
+                        logger.warning("chroma upsert failed: %s", self._vector_error)
             keep = {d.key for d in docs}
-            removed = self.repo.delete_documents([k for k in stored if k not in keep])
+            gone = [k for k in stored if k not in keep]
+            removed = self.repo.delete_documents(gone)
+            if vector_index is not None and gone:
+                try:
+                    vector_index.delete(gone)
+                except Exception as exc:
+                    self._vector_error = f"{type(exc).__name__}: {exc}"[:300]
             added = sum(1 for d in pending if d.key not in stored)
             result = {
                 "documents": len(docs),
@@ -348,9 +369,54 @@ class RagIndexService:
             logger.info("RAG index synced", extra=result)
             return result
 
+    def _vector_index(self, embedder: Embedder) -> Any:
+        """The Chroma index for this embedder, or None (RAG_VECTOR_STORE=database, chromadb missing, or it failed)."""
+        if os.environ.get("RAG_VECTOR_STORE", "chroma").strip().lower() != "chroma":
+            return None
+        if self._chroma is not None and self._chroma_for == embedder.name:
+            return self._chroma
+        try:
+            from recon_ml.llm.data_vectors import ChromaDataIndex, is_chroma_available
+
+            if not is_chroma_available():
+                return None
+            self._chroma = ChromaDataIndex(embedder.name, os.environ.get("RAG_CHROMA_DIR") or None)
+            self._chroma_for = embedder.name
+            self._vector_error = None
+        except Exception as exc:  # fall back to the in-memory matrix rather than losing search
+            self._vector_error = f"{type(exc).__name__}: {exc}"[:300]
+            logger.warning("chroma unavailable, using in-memory vectors: %s", self._vector_error)
+            self._chroma = None
+        return self._chroma
+
+    def _reconcile_chroma(self, index: Any, rows: list[dict[str, Any]]) -> None:
+        """Make Chroma hold exactly the documents in the table (first run, restored DB, wiped chroma dir)."""
+        want = {r["doc_key"] for r in rows}
+        have = index.ids()
+        extra = have - want
+        if extra:
+            index.delete(sorted(extra))
+        missing = [r for r in rows if r["doc_key"] not in have]
+        if missing:
+            index.upsert(
+                [r["doc_key"] for r in missing],
+                [r["kind"] for r in missing],
+                [_unpack(r["embedding"]) for r in missing],
+            )
+            logger.info("chroma backfilled %d documents (removed %d stale)", len(missing), len(extra))
+
     def _load_retriever(self, embedder: Embedder) -> None:
         rows = self.repo.load_documents(embedder.name)
         docs = [DataDoc(r["doc_key"], r["kind"], r["text"]) for r in rows]
+        index = self._vector_index(embedder)
+        if index is not None:
+            try:
+                self._reconcile_chroma(index, rows)
+                self._retriever = DataRetriever(docs, None, embedder, dense_backend=index)
+                return
+            except Exception as exc:
+                self._vector_error = f"{type(exc).__name__}: {exc}"[:300]
+                logger.warning("chroma reconcile failed, using in-memory vectors: %s", self._vector_error)
         try:  # straight into one float32 matrix: no per-document Python float lists (gigabytes at scale)
             import numpy as np
 
@@ -432,4 +498,7 @@ class RagIndexService:
             "last_result": self._last_result,
             "last_error": self._last_error,
             "embedder_warning": self._embedder_error,
+            "vector_store": "chroma" if self._chroma is not None else "database",
+            "chroma_documents": self._chroma.count() if self._chroma is not None else None,
+            "vector_store_warning": self._vector_error,
         }
