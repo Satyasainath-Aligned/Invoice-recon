@@ -26,9 +26,10 @@ function resolveInitialTheme(): Theme {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "light" || saved === "dark") return saved;
   } catch {
-    // storage can be blocked; fall through to the system preference
+    // storage can be blocked; fall through to the default
   }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  // Signal is dark-first: dark unless the person has explicitly chosen light.
+  return "dark";
 }
 
 function paint(theme: Theme) {

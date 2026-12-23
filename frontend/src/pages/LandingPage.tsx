@@ -9,10 +9,12 @@ import {
   LogIn,
   ShieldCheck,
 } from "lucide-react";
+import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { BrandMark } from "../components/BrandMark";
 import { ThemeToggle } from "../components/common/ThemeToggle";
 import { useAuth } from "../context/AuthContext";
+import { useCountUp, useReveal, useSmoothScroll } from "../hooks/useLanding";
 
 const PIPELINE_STEPS = [
   {
@@ -41,17 +43,46 @@ const PIPELINE_STEPS = [
   },
 ] as const;
 
+const HEADLINE = "Reconcile invoices and bank feeds with deterministic precision.".split(" ");
+
+const FEEDS = [
+  "NYC HPD violations",
+  "Open Payments",
+  "Procurement feeds",
+  "Bank statements",
+  "CSV uploads",
+  "JSON batches",
+  "Audit trail",
+  "Role-scoped access",
+];
+
+function Stat({ to, suffix = "", decimals = 0, label }: { to: number; suffix?: string; decimals?: number; label: string }) {
+  const { ref, value } = useCountUp(to);
+  return (
+    <div className="landing-stat" data-reveal>
+      <span ref={ref} className="landing-stat-num mono">
+        {value.toFixed(decimals)}
+        {suffix}
+      </span>
+      <span className="landing-stat-label">{label}</span>
+    </div>
+  );
+}
+
 export function LandingPage() {
   const { user } = useAuth();
   const primaryHref = user ? "/dashboard" : "/login";
   const primaryLabel = user ? "Open Dashboard" : "Sign In";
 
-  const scrollToPipeline = () => {
-    document.getElementById("pipeline")?.scrollIntoView({ behavior: "smooth" });
-  };
+  const pageRef = useRef<HTMLDivElement>(null);
+  const scrollTo = useSmoothScroll(pageRef);
+  useReveal(pageRef);
 
   return (
-    <div className="landing-page">
+    <div className="landing-page" ref={pageRef}>
+      <div className="landing-progress" aria-hidden="true" />
+      <div className="landing-aurora" aria-hidden="true" />
+
       {/* Top Navbar */}
       <header className="landing-nav">
         <div className="landing-container landing-nav-inner">
@@ -80,26 +111,33 @@ export function LandingPage() {
       <section className="landing-hero">
         <div className="landing-container landing-hero-grid">
           <div className="landing-hero-copy">
-            <h1 className="landing-title">
-              Reconcile invoices and bank feeds with deterministic precision.
+            <span className="landing-eyebrow" data-reveal>
+              <span className="landing-live-dot" /> Live reconciliation workspace
+            </span>
+            <h1 className="landing-title" aria-label={HEADLINE.join(" ")}>
+              {HEADLINE.map((w, i) => (
+                <span className="landing-word" key={i} aria-hidden="true">
+                  <span style={{ animationDelay: `${120 + i * 70}ms` }}>{w}&nbsp;</span>
+                </span>
+              ))}
             </h1>
-            <p className="landing-subtitle">
+            <p className="landing-subtitle" data-reveal>
               Automated invoice matching, quarantine validation, live multi-source sync, and
               audit-ready exception triage in one workspace.
             </p>
-            <div className="landing-cta-row">
+            <div className="landing-cta-row" data-reveal>
               <Link to={primaryHref} className="btn btn-primary landing-btn-lg">
                 <LogIn size={16} />
                 {user ? "Open Workspace" : "Sign In to Workspace"}
               </Link>
-              <button type="button" onClick={scrollToPipeline} className="btn btn-outline landing-btn-lg">
+              <button type="button" onClick={() => scrollTo("#pipeline")} className="btn btn-outline landing-btn-lg">
                 Scroll to Explore
                 <ArrowDown size={15} />
               </button>
             </div>
           </div>
 
-          {/* Tilted Match Preview Card */}
+          {/* Tilted Match Preview Card (drifts with scroll) */}
           <div className="landing-hero-visual" aria-hidden="true">
             <div className="landing-match-card">
               <div className="landing-match-header">
@@ -142,11 +180,30 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Scrollable Workspace Showcase */}
+      {/* Running marquee of what flows through ReconFlow */}
+      <div className="landing-marquee" aria-hidden="true">
+        <div className="landing-marquee-track">
+          {[...FEEDS, ...FEEDS].map((f, i) => (
+            <span key={i} className="landing-marquee-item">
+              <span className="landing-marquee-dot" />
+              {f}
+            </span>
+          ))}
+        </div>
+      </div>
+
       <div className="landing-band">
-        {/* Four-Stage Reconciliation Pipeline */}
+        {/* Numbers that count up on scroll */}
+        <section className="landing-container landing-stats">
+          <Stat to={4} label="live public feeds synced" />
+          <Stat to={100} suffix="%" label="deterministic matching" />
+          <Stat to={6} label="exception rules triaged" />
+          <Stat to={3} label="role-scoped access levels" />
+        </section>
+
+        {/* Four-Stage Reconciliation Pipeline: the line draws itself as you scroll */}
         <section id="pipeline" className="landing-container landing-section">
-          <div className="landing-section-head">
+          <div className="landing-section-head" data-reveal>
             <h2 className="landing-h2">Four-stage reconciliation pipeline</h2>
             <p className="landing-section-sub">
               Every uploaded or synced ledger moves through deterministic validation, matching, and
@@ -155,8 +212,14 @@ export function LandingPage() {
           </div>
 
           <div className="landing-pipeline-grid">
-            {PIPELINE_STEPS.map(({ step, icon: Icon, tone, desc }) => (
-              <div key={step} className="landing-step-card">
+            <div className="landing-pipeline-line" aria-hidden="true" />
+            {PIPELINE_STEPS.map(({ step, icon: Icon, tone, desc }, i) => (
+              <div
+                key={step}
+                className="landing-step-card"
+                data-reveal
+                style={{ transitionDelay: `${i * 90}ms` }}
+              >
                 <div className={`landing-step-icon ${tone}`}>
                   <Icon size={18} />
                 </div>
@@ -169,7 +232,7 @@ export function LandingPage() {
 
         {/* Feature Previews: Exception Triage + Quarantine Inspector */}
         <section className="landing-container landing-section landing-preview-grid">
-          <div className="landing-feature-card">
+          <div className="landing-feature-card" data-reveal>
             <div className="landing-feature-head">
               <div>
                 <h3 className="landing-feature-title">6-Rule Exception Triage</h3>
@@ -206,7 +269,7 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="landing-feature-card">
+          <div className="landing-feature-card" data-reveal style={{ transitionDelay: "110ms" }}>
             <div className="landing-feature-head">
               <div>
                 <h3 className="landing-feature-title">Data Quarantine Inspector</h3>
@@ -241,9 +304,9 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Dark Navy RBAC Call-to-Action Banner */}
+        {/* RBAC Call-to-Action Banner */}
         <section className="landing-container landing-section">
-          <div className="landing-cta-banner">
+          <div className="landing-cta-banner" data-reveal>
             <div>
               <h2 className="landing-banner-title">Built for finance teams with role-scoped controls</h2>
               <p className="landing-banner-sub">
