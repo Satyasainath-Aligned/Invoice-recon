@@ -34,6 +34,8 @@ COPY --chown=app:app ml/src /app/ml/src
 COPY --chown=app:app ml/prompts /app/ml/prompts
 COPY --chown=app:app docs /app/docs
 
+RUN mkdir -p /app/database/chroma /app/logs && chown -R app:app /app/database /app/logs
+
 USER app
 EXPOSE 8000
 
